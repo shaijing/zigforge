@@ -192,6 +192,15 @@ jobs = 1
                     archive.extractfile(f"example-0.1.0/{name}").read(), Path(name).read_bytes()
                 )
 
+    def test_generated_zig_sources_keep_lf_on_windows(self):
+        self.assertEqual(self.invoke("init", "--name", "example", "--build-zig"), 0)
+        attributes = Path(".gitattributes").read_text().splitlines()
+        self.assertIn("*.zig text eol=lf", attributes)
+        self.assertIn("*.zon text eol=lf", attributes)
+        for name in ("src/main.zig", "build.zig", "zigforge.zig"):
+            with self.subTest(name=name):
+                self.assertNotIn(b"\r", Path(name).read_bytes())
+
     def test_generate_build_uses_config_and_preserves_files(self):
         self.invoke("init", "--name", "example")
         path = Path("pyproject.toml")

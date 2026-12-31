@@ -4,10 +4,11 @@ ZigForge 1.0.0 supports automatic builds, an editable local script and a Zig pac
 
 ## Automatic builds
 
-Run `zigforge init my-app` and enter the new directory. The default project has four files.
+Run `zigforge init my-app` and enter the new directory. The starter project pins Zig and ZON files to LF line endings so that `zig fmt --check` also works on Windows.
 
 ```text
 my-app/
+├── .gitattributes
 ├── .gitignore
 ├── pyproject.toml
 └── src/

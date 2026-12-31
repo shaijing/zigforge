@@ -88,7 +88,7 @@ Platform tags describe the requested Zig baseline. See [wheel auditing and file 
 
 ## Generated projects
 
-`zigforge init my-app` creates `src/my_app/__init__.py`, `src/main.zig`, `pyproject.toml` and a Git ignore file. Pass `--build-zig` to include `build.zig` and `zigforge.zig`. Use `--name` to override the distribution name. The destination must be empty or absent.
+`zigforge init my-app` creates `src/my_app/__init__.py`, `src/main.zig`, `pyproject.toml`, `.gitignore` and `.gitattributes`. Pass `--build-zig` to include `build.zig` and `zigforge.zig`. Use `--name` to override the distribution name. The destination must be empty or absent.
 
 The starter function returns a new Python string on every call and shares no mutable state. On free-threaded CPython the template declares that the module can run without the GIL. Review this declaration before adding methods that share state.
 

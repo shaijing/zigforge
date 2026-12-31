@@ -30,8 +30,8 @@ def write_build(
     for path in paths:
         if path.exists() or path.is_symlink():
             raise FileExistsError(f"Refusing to overwrite {path}")
-    with helper.open("xb") as stream:
-        stream.write((files("zigforge") / "zig" / "zigforge.zig").read_bytes())
+    with helper.open("x", encoding="utf-8", newline="\n") as stream:
+        stream.write((files("zigforge") / "zig" / "zigforge.zig").read_text(encoding="utf-8"))
     if helper_only:
         return
     if source.is_absolute():
@@ -39,7 +39,7 @@ def write_build(
     else:
         root = f"b.path({_literal(source.as_posix())})"
     custom_step = "" if step == "extension" else f"\n        .step_name = {_literal(step)},"
-    with script.open("x", encoding="utf-8") as stream:
+    with script.open("x", encoding="utf-8", newline="\n") as stream:
         stream.write(f"""const std = @import("std");
 const zigforge = @import("zigforge.zig");
 

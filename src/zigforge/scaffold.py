@@ -47,6 +47,7 @@ cache-keys = [
 ''',
         "src/main.zig": (templates / "main.zig").read_text(encoding="utf-8"),
         f"src/{package}/__init__.py": 'from ._native import hello\n\n__all__ = ["hello"]\n',
+        ".gitattributes": "*.zig text eol=lf\n*.zon text eol=lf\n",
         ".gitignore": ".venv/\n__pycache__/\n*.so\n*.pyd\n.zig-cache/\nzig-out/\ndist/\n",
     }
     if abi.name == "abi3t":
@@ -54,7 +55,7 @@ cache-keys = [
     for relative, content in sources.items():
         path = directory / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("x", encoding="utf-8") as stream:
+        with path.open("x", encoding="utf-8", newline="\n") as stream:
             stream.write(content)
     if build_zig:
         write_build(directory)
