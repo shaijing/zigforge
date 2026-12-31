@@ -60,7 +60,7 @@ def _host():
 
 def resolve(request: str = "native") -> Target:
     if sys.implementation.name != "cpython" or sys.version_info < (3, 10):
-        raise RuntimeError("zigbuild-python requires CPython 3.10 or later")
+        raise RuntimeError("zigforge requires CPython 3.10 or later")
     host = _host()
     native = request == "native"
     if native:

@@ -10,8 +10,8 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from zipfile import ZipFile
 
-import zigbuild_python as backend
-from zigbuild_python.targets import resolve
+import zigforge as backend
+from zigforge.targets import resolve
 
 
 class TargetTests(unittest.TestCase):
@@ -29,7 +29,7 @@ class TargetTests(unittest.TestCase):
 
     @unittest.skipIf(sysconfig.get_config_var("Py_GIL_DISABLED"), "standard ABI only")
     def test_cross_targets(self):
-        with patch("zigbuild_python.targets._host", return_value="x86_64-linux-gnu"):
+        with patch("zigforge.targets._host", return_value="x86_64-linux-gnu"):
             for spec, platform, suffix in (
                 ("aarch64-linux-gnu.2.28", "manylinux_2_28_aarch64", "-aarch64-linux-gnu.so"),
                 ("aarch64-macos.12.0", "macosx_12_0_arm64", "-darwin.so"),
@@ -59,9 +59,9 @@ license-files = ["LICENSE"]
 demo = "demo.cli:main"
 [build-system]
 requires = []
-build-backend = "zigbuild_python"
+build-backend = "zigforge"
 backend-path = ["backend"]
-[tool.zigbuild]
+[tool.zigforge]
 module-name = "demo._fast"
 python-source = "lib"
 sdist-include = ["notes/*.md"]
@@ -71,7 +71,7 @@ sdist-include = ["notes/*.md"]
             "LICENSE",
             "build.zig",
             "src/core.zig",
-            "backend/zigbuild_python/__init__.py",
+            "backend/zigforge/__init__.py",
             "notes/doc.md",
             "lib/demo/__init__.py",
             "lib/demo/py.typed",
@@ -108,7 +108,7 @@ sdist-include = ["notes/*.md"]
                     "lib/demo/__init__.py",
                     "lib/demo/py.typed",
                     "notes/doc.md",
-                    "backend/zigbuild_python/__init__.py",
+                    "backend/zigforge/__init__.py",
                 },
             )
             self.assertEqual(
@@ -123,7 +123,7 @@ sdist-include = ["notes/*.md"]
         with patch.object(Path, "cwd", return_value=alias):
             archive = backend.build_sdist("dist")
         with tarfile.open(Path("dist") / archive) as tar:
-            self.assertIn("demo_module-1.2.3/backend/zigbuild_python/__init__.py", tar.getnames())
+            self.assertIn("demo_module-1.2.3/backend/zigforge/__init__.py", tar.getnames())
 
     def test_sdist_rejects_files_outside_the_project(self):
         with TemporaryDirectory() as outside:
@@ -177,7 +177,7 @@ sdist-include = ["notes/*.md"]
         with self.assertRaises(ValueError):
             backend.build_wheel("dist", {"target": ["native", "aarch64-macos"]})
         with (
-            patch("zigbuild_python.targets._host", return_value="x86_64-linux-gnu"),
+            patch("zigforge.targets._host", return_value="x86_64-linux-gnu"),
             self.assertRaises(ValueError),
         ):
             backend.build_editable("dist", {"target": "aarch64-macos"})
@@ -192,3 +192,62 @@ sdist-include = ["notes/*.md"]
             self.assertRaisesRegex(RuntimeError, "did not produce"),
         ):
             backend.build_wheel("dist")
+
+    def test_failed_sdist_preserves_previous_archive(self):
+        archive = Path("dist") / backend.build_sdist("dist")
+        original = archive.read_bytes()
+        Path("build.zig").unlink()
+        with self.assertRaises(FileNotFoundError):
+            backend.build_sdist("dist")
+        self.assertEqual(archive.read_bytes(), original)
+        self.assertEqual(list(archive.parent.iterdir()), [archive])
+
+    def test_rebuilding_sdist_does_not_include_itself(self):
+        path = Path("pyproject.toml")
+        path.write_text(path.read_text().replace('["notes/*.md"]', '["dist/*", "notes/*.md"]'))
+        archive = Path("dist") / backend.build_sdist("dist")
+        original = archive.read_bytes()
+        backend.build_sdist("dist")
+        self.assertEqual(archive.read_bytes(), original)
+
+    def test_rejects_inconsistent_metadata_before_compiling(self):
+        info = backend.prepare_metadata_for_build_editable("metadata")
+        root = Path("metadata") / info
+        (root / "WHEEL").write_text("Tag: py3-none-any\n")
+        with patch("subprocess.run") as run, self.assertRaisesRegex(ValueError, "wheel target"):
+            backend.build_editable("dist", metadata_directory=root)
+        run.assert_not_called()
+        self.assertFalse((Path("lib/demo") / self.ext).exists())
+
+    def test_invalid_config(self):
+        path = Path("pyproject.toml")
+        original = path.read_text()
+        for before, after, message in (
+            ("[tool.zigforge]", "[tool.other]", "tool.zigforge"),
+            ("module-name", "module-nam", "module-nam"),
+            ('"demo._fast"', "false", "module-name"),
+            ('"demo._fast"', '"_native"', "module-name"),
+            ('"lib"', '"../lib"', "project-relative"),
+            ('"lib"', "[]", "python-source"),
+            ('["notes/*.md"]', "[123]", "sdist-include"),
+        ):
+            with self.subTest(after=after):
+                path.write_text(original.replace(before, after))
+                with self.assertRaisesRegex(ValueError, message):
+                    backend.build_sdist("dist")
+
+    def test_invalid_optimize(self):
+        with (
+            patch("shutil.which", return_value="zig"),
+            patch("subprocess.run") as run,
+            self.assertRaisesRegex(ValueError, "optimize"),
+        ):
+            backend.build_wheel("dist", {"optimize": "Fast"})
+        run.assert_not_called()
+
+    def test_cross_target_rejected_for_editable_metadata(self):
+        with (
+            patch("zigforge.targets._host", return_value="x86_64-linux-gnu"),
+            self.assertRaises(ValueError),
+        ):
+            backend.prepare_metadata_for_build_editable("metadata", {"target": "aarch64-macos"})
