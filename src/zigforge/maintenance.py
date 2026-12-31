@@ -16,14 +16,26 @@ from .compiler import find_zig, zig_version
 from .project import Project
 
 
-def doctor() -> int:
+def doctor(report=None) -> int:
+    checks = {}
+    if report is not None:
+        report.update(
+            version=__version__,
+            python=platform.python_version(),
+            executable=sys.executable,
+            platform=sysconfig.get_platform(),
+            free_threaded=bool(sysconfig.get_config_var("Py_GIL_DISABLED")),
+            checks=checks,
+        )
     print(f"ZigForge {__version__}")
     print(f"Python {platform.python_version()} ({sys.executable})")
     errors = []
 
     def inspect(name, probe):
         try:
-            print(f"[ok] {name}  {probe()}")
+            value = str(probe())
+            checks[name] = {"ok": True, "value": value}
+            print(f"[ok] {name}  {value}")
         except (
             OSError,
             ValueError,
@@ -32,6 +44,7 @@ def doctor() -> int:
             ConfigurationError,
             subprocess.CalledProcessError,
         ) as exc:
+            checks[name] = {"ok": False, "error": str(exc)}
             errors.append(name)
             print(f"[error] {name}  {exc}")
 
@@ -42,6 +55,10 @@ def doctor() -> int:
         project = Project()
         project.check()
         target = project.options().target
+        if report is not None:
+            report.update(
+                project=project.stem, abi=target.abi.name, tag=target.tag, target=target.zig
+            )
         script = project.build_file or f"generated from {project.config.root_source}"
         return f"{project.stem}  {target.zig}  {target.tag}  {script}"
 
@@ -88,7 +105,9 @@ def _artifacts(project, output):
         if (
             path.is_file()
             and not path.is_symlink()
-            and re.fullmatch(r"\.(?:cpython-\d+[a-z]*-[\w-]+\.so|cp\d+[a-z]*-[\w-]+\.pyd)", suffix)
+            and re.fullmatch(
+                r"\.(?:abi3t?\.so|pyd|cpython-\d+[a-z]*-[\w-]+\.so|cp\d+[a-z]*-[\w-]+\.pyd)", suffix
+            )
         ):
             yield path
 
@@ -109,3 +128,4 @@ def clean(project, output, *, dry_run, cache):
                 path.unlink()
     if not paths:
         print("No build artifacts found.")
+    return paths

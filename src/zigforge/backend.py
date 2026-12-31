@@ -2,9 +2,12 @@
 
 import os
 import shutil
+import sysconfig
+from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from packaging.tags import parse_tag
 from wheel.wheelfile import WheelFile
 
 from .audit import check_native, inspect_wheel, repair_wheel
@@ -12,10 +15,28 @@ from .compiler import compile_extension
 from .project import Project
 
 
+def _check_editable(project, target):
+    if target.abi.name == "abi3t" and not sysconfig.get_config_var("Py_GIL_DISABLED"):
+        raise ValueError("abi3t editable installs need free-threaded CPython. Use -p 3.15t.")
+    if not target.abi.minimum:
+        return
+    # A previously installed native extension can take precedence over a stable one.
+    for suffix in EXTENSION_SUFFIXES:
+        if suffix == target.suffix:
+            break
+        other = project.source / (str(project.module) + suffix)
+        if other.is_file():
+            raise ValueError(
+                f"{other} would shadow the editable extension. Run zigforge clean first."
+            )
+
+
 def _metadata(metadata_directory, config_settings, editable):
     project = Project()
     options = project.options(config_settings, editable=editable)
     target = options.target
+    if editable:
+        _check_editable(project, target)
     root = Path(metadata_directory) / project.info
     for name, data in project.dist_info(target.tag):
         file = root / name
@@ -36,11 +57,16 @@ def _wheel(wheel_directory, config_settings, metadata_directory, editable):
     project = Project()
     options = project.options(config_settings, editable=editable)
     target = options.target
+    if editable:
+        _check_editable(project, target)
     if metadata_directory is not None:
         root = Path(metadata_directory)
         if not (root / "METADATA").is_file() or not (root / "WHEEL").is_file():
             raise ValueError("Expected the prepared .dist-info directory")
-        if f"Tag: {target.tag}" not in (root / "WHEEL").read_text(encoding="utf-8").splitlines():
+        lines = (root / "WHEEL").read_text(encoding="utf-8").splitlines()
+        if {line[5:] for line in lines if line.startswith("Tag: ")} != set(
+            map(str, parse_tag(target.tag))
+        ):
             raise ValueError("Prepared metadata does not match the wheel target")
     files = [] if editable else list(project.wheel_files())
     filename = f"{project.stem}-{target.tag}.whl"

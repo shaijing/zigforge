@@ -254,7 +254,7 @@ build-step = "compile-ext"''',
         self.invoke("init", "--name", "demo")
         scripts = []
 
-        def compile_zig(command, *, check):
+        def compile_zig(command, *, check, stdout):
             path = Path(command[command.index("--build-file") + 1])
             scripts.append(path)
             self.assertTrue(path.is_absolute())

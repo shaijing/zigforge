@@ -11,6 +11,8 @@ from pathlib import Path
 
 from packaging.tags import cpython_tags, platform_tags
 
+from .abi import ABI, NATIVE
+
 
 @dataclass(frozen=True)
 class Target:
@@ -19,6 +21,7 @@ class Target:
     suffix: str
     distribution: str | None = None
     slices: tuple[str, ...] = ()
+    abi: ABI = NATIVE
 
     @property
     def cross(self) -> bool:
@@ -40,11 +43,14 @@ class Target:
             subprocess.run(
                 [uv, "python", "install", "--no-bin", "--install-dir", str(cache), key],
                 check=True,
+                stdout=sys.stderr,
             )
         include = root / "include"
         flags = []
         if self.distribution.startswith("windows-"):
             library = root / "libs" / f"python{sys.version_info.major}{sys.version_info.minor}.lib"
+            if self.abi.minimum:
+                library = root / "libs" / ("python3t.lib" if self.abi.threaded else "python3.lib")
             if not library.is_file():
                 raise FileNotFoundError(library)
             flags.append(f"-Dpython-lib={library}")
@@ -167,7 +173,7 @@ def parse_target(request: str) -> Platform:
     return Platform(zig, wheel, distribution, suffix)
 
 
-def resolve(request: str = "native") -> Target:
+def resolve(request: str = "native", *, policy: ABI = NATIVE) -> Target:
     if sys.implementation.name != "cpython" or sys.version_info < (3, 10):
         raise RuntimeError("zigforge requires CPython 3.10 or later")
     spec = parse_target(request)
@@ -177,4 +183,21 @@ def resolve(request: str = "native") -> Target:
         raise ValueError("Windows ARM64 requires CPython 3.11 or later")
     if spec.cross and tag.abi != f"cp{abi}":
         raise ValueError("Cross-compilation requires a standard, non-debug CPython interpreter")
+    if policy.minimum:
+        if not policy.supports(
+            sys.version_info.minor, bool(sysconfig.get_config_var("Py_GIL_DISABLED"))
+        ):
+            raise ValueError(
+                f"{policy.name} requires a compatible CPython >= 3.{policy.minimum} (abi3 requires the GIL)"
+            )
+        if sysconfig.get_config_var("Py_DEBUG"):
+            raise ValueError("Stable ABI builds require a non-debug interpreter")
+        return Target(
+            spec.zig,
+            policy.tag(spec.wheel),
+            policy.suffix(spec.wheel),
+            spec.distribution,
+            spec.slices,
+            policy,
+        )
     return Target(spec.zig, str(tag), spec.suffix.format(abi=abi), spec.distribution, spec.slices)

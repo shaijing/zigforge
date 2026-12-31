@@ -4,11 +4,22 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from .abi import ABI
 from .targets import Target, parse_target, resolve
 
 OPTIMIZATIONS = ("Debug", "ReleaseFast", "ReleaseSafe", "ReleaseSmall")
 AUDIT_MODES = ("skip", "check", "repair")
-BUILD_OPTIONS = ("target", "headers", "cpu", "optimize", "strip", "audit")
+BUILD_OPTIONS = (
+    "incremental",
+    "abi",
+    "minimum-python",
+    "target",
+    "headers",
+    "cpu",
+    "optimize",
+    "strip",
+    "audit",
+)
 FILE_OPTIONS = (
     "include",
     "exclude",
@@ -19,6 +30,8 @@ FILE_OPTIONS = (
 )
 _PROFILE_KEYS = {"cpu", "optimize", "zig-options", "strip"}
 _RESERVED = {
+    "limited-api",
+    "abi3t",
     "strip",
     "target",
     "cpu",
@@ -90,6 +103,7 @@ class Options:
     zig_options: dict
     strip: bool | None
     audit: str
+    incremental: bool = False
 
 
 class Config:
@@ -116,6 +130,9 @@ class Config:
             },
         )
         base = self.base
+        self.abi = ABI.parse(base.get("abi", "native"), base.get("minimum-python"))
+        if not isinstance(base.get("incremental", False), bool):
+            raise TypeError("incremental must be a boolean")
         _profile(base)
         self.profiles = {
             key: _profile(
@@ -175,6 +192,15 @@ class Config:
             raise ValueError('Set build-backend = "zigforge" in [build-system]')
         self.backend_paths = strings(build.get("backend-path", []), "backend-path")
 
+    def policy(self, settings):
+        def value(key, default):
+            item = settings.get(key, default)
+            return item[0] if isinstance(item, list) and len(item) == 1 else item
+
+        name = value("abi", self.abi.name)
+        minimum = self.base.get("minimum-python") if name == self.abi.name else None
+        return ABI.parse(name, value("minimum-python", minimum))
+
     def options(self, settings=None, *, editable=False):
         profile = self.profiles["develop" if editable else "release"]
 
@@ -187,17 +213,21 @@ class Config:
         def option(key, default):
             return _string(setting(key, default), key)
 
-        strip = setting("strip", None)
-        if isinstance(strip, str) and strip.lower() in ("true", "false"):
-            strip = strip.lower() == "true"
-        if strip is not None and not isinstance(strip, bool):
-            raise ValueError("strip must be true or false")
-        target = resolve(option("target", "native"))
+        def boolean(key, default):
+            value = setting(key, default)
+            if isinstance(value, str) and value.lower() in ("true", "false"):
+                return value.lower() == "true"
+            if value is not None and not isinstance(value, bool):
+                raise ValueError(f"{key} must be true or false")
+            return value
+
+        target = resolve(option("target", "native"), policy=self.policy(settings or {}))
         if editable and target.cross:
             raise ValueError("Editable installs require a native target")
         return Options(
             target=target,
-            strip=strip,
+            strip=boolean("strip", None),
+            incremental=boolean("incremental", False),
             audit="skip" if editable else option("audit", "skip"),
             cpu=option("cpu", "baseline"),
             optimize=option("optimize", "ReleaseFast"),

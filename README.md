@@ -40,11 +40,24 @@ The example prints `Hello from Zig!`. The last command builds the extension whee
 | `zigforge build --target universal2-macos` | Combine Intel and Apple Silicon into one macOS wheel |
 | `zigforge build --target aarch64-windows-gnu` | Build for Windows ARM64 with CPython 3.11+ |
 | `zigforge develop` | Rebuild and install the extension in the project's uv environment |
+| `zigforge test --watch` | Run tests on each edit, reusing unchanged builds |
+| `zigforge watch` | Refresh the editable install when sources change |
+| `zigforge build --abi abi3 --minimum-python 3.10` | Build a Limited API wheel |
+| `zigforge init my-app --abi abi3.abi3t` | Target standard and free-threaded CPython 3.15+ |
+| `zigforge generate-ci --release --pypi` | Write a GitHub workflow with opt-in publishing jobs |
+| `zigforge publish --dry-run` | Check local distributions with uv before publishing |
 | `zigforge clean --dry-run` | Preview project artifacts eligible for cleanup |
 
-Use `uvx --from "$UV_FIND_LINKS"/zigforge-0.6.0-py3-none-any.whl zigforge` in place of `zigforge` to run the local wheel without installing the tool globally.
+Use `uvx --from "$UV_FIND_LINKS"/zigforge-0.9.0-py3-none-any.whl zigforge` in place of `zigforge` to run the local wheel without installing the tool globally.
 
-See [supported targets](docs/build.md#supported-targets), [wheel auditing and file selection](docs/wheels.md), the [Zig helper guide](docs/zig.md) for custom builds and the [build guide](docs/build.md) for [build profiles](docs/build.md#build-profiles), [Python and target matrices](docs/build.md#build-matrices) and [cleanup](docs/build.md#diagnostics-and-cleanup).
+## Guides
+
+- [Targets, build profiles and matrices](docs/build.md)
+- [Watch mode, incremental builds, tests and JSON](docs/development.md)
+- [Stable ABIs and the Limited API](docs/stable-abi.md)
+- [GitHub Actions, GitHub Releases and PyPI](docs/releases.md)
+- [Wheel auditing and file selection](docs/wheels.md)
+- [Custom Zig build scripts](docs/zig.md)
 
 ## Development
 

@@ -4,7 +4,7 @@ Add the following sections to the consuming project's `pyproject.toml`. Replace 
 
 ```toml
 [build-system]
-requires = ["zigforge==0.6.0"]
+requires = ["zigforge==0.9.0"]
 build-backend = "zigforge"
 
 [tool.zigforge]
@@ -58,7 +58,7 @@ uv build --wheel --python 3.13 -Ctarget=universal2-macos.12.0
 uv build --wheel --python 3.13 -Ctarget=aarch64-windows-gnu
 ```
 
-`target`, `cpu`, `optimize` and `headers` can be set under `[tool.zigforge]` or overridden with `-C`. Set `ZIG` to override the compiler executable. Native builds derive the ABI from the interpreter, including free-threaded CPython. Editable installs place the native extension beside the Python sources and add the source directory via a `.pth` file.
+`target`, `cpu`, `optimize` and `headers` can be set under `[tool.zigforge]` or overridden with `-C`. Set `ZIG` to override the compiler executable. The default ABI follows the interpreter, including free-threaded CPython. See [stable ABIs](stable-abi.md) for `abi` and `minimum-python` overrides. Use [incremental builds](development.md#incremental-builds) for repeated local builds. Editable installs place the native extension beside the Python sources and add the source directory via a `.pth` file.
 
 ## Supported targets
 
@@ -128,7 +128,7 @@ threads = 4
 threads = 1
 ```
 
-Each option becomes one Zig argument such as `-Dsimd=true`. Options merge by key. ZigForge reserves the target, CPU, optimization, strip, Python, library, include and extension suffix arguments.
+Each option becomes one Zig argument such as `-Dsimd=true`. Options merge by key. ZigForge reserves the target, CPU, optimization, strip, Python, library, include, extension suffix, `limited-api` and `abi3t` arguments.
 
 ## Build matrices
 
@@ -167,8 +167,8 @@ zigforge build --matrix --target native --jobs 1
 - The matrix table applies only with `--matrix`. CLI values replace the corresponding dimension or worker limit. The defaults are the current interpreter, the configured target (otherwise `native`) and one worker.
 - `all` selects all nine [supported targets](#supported-targets). Python 3.10 skips Windows ARM64. An explicit request for that unsupported pair fails. Equivalent platform tags are deduplicated.
 - Discovery asks `uv python list` for installed CPython versions, filters by `requires-python` and Python 3.10+, and chooses the newest patch with development headers per ABI. It skips free-threaded cross builds. Requesting one explicitly is an error.
-- Explicit interpreter requests use `uv run` for resolution. uv may download missing interpreters according to its own settings. A dry run disables those downloads and requires the requested interpreters to be installed. Two explicit patch versions that would write the same wheel are rejected.
-- Each matrix job runs `uv build --wheel --python ...` in its own build environment, using the project's declared backend. Make ZigForge 0.6.0 available through the build requirements or set `UV_FIND_LINKS` to the local wheel directory. The CLI's installed version cannot override an older backend pinned in the project.
+- Explicit interpreter requests use `uv run` for resolution. uv may download missing interpreters according to its own settings. A dry run disables those downloads and requires the requested interpreters to be installed. Two explicit patch versions that would write the same native ABI wheel are rejected. Stable ABI builds combine compatible requests into a single job per platform.
+- Each matrix job runs `uv build --wheel --python ...` in its own build environment, using the project's declared backend. Make ZigForge 0.9.0 available through the build requirements or set `UV_FIND_LINKS` to the local wheel directory. The CLI's installed version cannot override an older backend pinned in the project.
 - `--jobs` bounds concurrent uv builds. Zig controls compilation within each build. Results are staged separately and copied into the output directory only after every wheel build succeeds. A requested sdist is created once before the wheel builds.
 - Single-interpreter builds without matrix options use the current ZigForge process. The PEP 517 hooks always build one distribution per invocation.
 

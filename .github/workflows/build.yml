@@ -44,6 +44,9 @@ jobs:
           uv run --locked ruff check
           uv run --locked ruff format --check
           zig fmt --check build.zig build.zig.zon src/zigforge/templates src/zigforge/zig
+      - name: Validate the release tag
+        if: github.event_name == 'push'
+        run: test "$GITHUB_REF_NAME" = "v$(uv version --short)"
       - name: Test the installed backend
         run: |
           uv build --python "$PYTHON_VERSION"
@@ -59,6 +62,19 @@ jobs:
           uv run --no-project --isolated --python "$PYTHON_VERSION" --with dist/*.whl python -I -W error -c 'import demo_app; assert demo_app.hello() == "Hello from Zig!"'
           uv sync --python "$PYTHON_VERSION"
           uv run --no-sync python -I -W error -c 'import demo_app; assert demo_app.hello() == "Hello from Zig!"'
+      - name: Test the stable ABI wheels across CPython versions
+        if: matrix.python == '3.15'
+        working-directory: demo-app
+        run: |
+          export UV_FIND_LINKS="$GITHUB_WORKSPACE/dist"
+          uv build --python 3.15 --wheel -Cabi=abi3 -o stable
+          uv build --python 3.15 --wheel -Cabi=abi3.abi3t -o dual
+          for version in 3.10 3.15; do
+            uv run --no-project --isolated --python "$version" --with stable/*.whl python -I -W error -c 'import demo_app; assert demo_app.hello() == "Hello from Zig!"'
+          done
+          for version in 3.15 3.15t; do
+            uv run --no-project --isolated --python "$version" --with dual/*.whl python -I -W error -c 'import sys; before = sys._is_gil_enabled(); import demo_app; assert demo_app.hello() == "Hello from Zig!" and sys._is_gil_enabled() == before'
+          done
       - name: Audit, repair and import the native wheel
         if: matrix.python == '3.15'
         working-directory: demo-app
@@ -74,7 +90,9 @@ jobs:
           export UV_FIND_LINKS="$GITHUB_WORKSPACE/dist"
           cli=(uv run --no-project --isolated --python "$PYTHON_VERSION" --with ../dist/*.whl zigforge)
           "${cli[@]}" check
-          "${cli[@]}" doctor
+          "${cli[@]}" doctor --json
+          "${cli[@]}" generate-ci --release --pypi --stdout > generated.yml
+          "${cli[@]}" test --incremental --json
           "${cli[@]}" build --python 3.10 3.13 --jobs 2 --out-dir matrix
           for minor in 10 13; do
             uv run --no-project --isolated --python "3.$minor" --with matrix/*-cp3"$minor"-*.whl python -I -c 'import demo_app; assert demo_app.hello() == "Hello from Zig!"'
@@ -154,3 +172,52 @@ jobs:
         run: >-
           uv run --no-project --isolated --python 3.13 --no-index --find-links wheels
           --with demo-app==0.1.0 python -I -c 'import demo_app; assert demo_app.hello() == "Hello from Zig!"'
+
+  release:
+    needs: [test, import-cross-wheels]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !github.event.deleted
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: github-release-${{ github.ref }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: zigforge
+          path: dist
+      - name: Create or refresh the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          test "$(gh api "repos/$GH_REPO/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes
+          fi
+
+  pypi:
+    needs: [test, import-cross-wheels]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !github.event.deleted && vars.PUBLISH_PYPI == 'true'
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    concurrency: pypi-${{ github.ref }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: zigforge
+          path: dist
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          enable-cache: false
+      - name: Publish tested distributions to PyPI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          test "$(gh api "repos/$GH_REPO/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+          uv publish --trusted-publishing always dist/*

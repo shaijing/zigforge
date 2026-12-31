@@ -8,6 +8,7 @@ if sys.version_info >= (3, 11):
 else:
     import tomli as tomllib
 
+from packaging.tags import parse_tag
 from pyproject_metadata import StandardMetadata
 
 from ._version import __version__
@@ -73,12 +74,13 @@ class Project:
         return [self._check_path(relative(path)) for path in files]
 
     def dist_info(self, tag):
+        tags = "".join(f"Tag: {item}\n" for item in sorted(parse_tag(tag), key=str))
         yield "METADATA", self.metadata.as_rfc822().as_bytes()
         yield (
             "WHEEL",
             (
                 f"Wheel-Version: 1.0\nGenerator: zigforge {__version__}\n"
-                f"Root-Is-Purelib: false\nTag: {tag}\n"
+                f"Root-Is-Purelib: false\n{tags}"
             ).encode(),
         )
         groups = dict(self.metadata.entrypoints)

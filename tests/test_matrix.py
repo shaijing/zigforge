@@ -138,7 +138,7 @@ class BuildTests(unittest.TestCase):
     def test_parallel_isolated_wheel_builds(self):
         barrier = Barrier(2, timeout=10)
 
-        def build(command, *, check):
+        def build(command, *, check, stdout):
             self.assertTrue(check)
             self.assertEqual(command[:3], ["uv", "build", "--wheel"])
             self.assertIn("target=native", command)

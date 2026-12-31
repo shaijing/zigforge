@@ -25,6 +25,8 @@ pub fn addExtension(b: *std.Build, options: Options) Extension {
     const target = options.target orelse b.standardTargetOptions(.{});
     const optimize = options.optimize orelse b.standardOptimizeOption(.{});
     const python = b.option([]const u8, "python", "CPython executable") orelse "python";
+    const limited = b.option([]const u8, "limited-api", "Py_LIMITED_API hex value");
+    const threaded_abi = b.option(bool, "abi3t", "Target the opaque Stable ABI") orelse false;
     const config = b.run(&.{
         python, "-I", "-c",
         \\import os, sys, sysconfig
@@ -42,17 +44,30 @@ pub fn addExtension(b: *std.Build, options: Options) Extension {
     const platinclude = lines.next().?;
     const import_lib = lines.next().?;
     const free_threaded = std.mem.eql(u8, lines.next().?, "t");
-    const suffix = b.option([]const u8, "extension-suffix", "CPython extension suffix") orelse lines.next().?;
+    const stable_suffix = if (target.result.os.tag == .windows) ".pyd" else if (threaded_abi) ".abi3t.so" else ".abi3.so";
+    const suffix = b.option([]const u8, "extension-suffix", "CPython extension suffix") orelse if (limited != null) stable_suffix else lines.next().?;
     const header = b.addWriteFiles().add("py.h", b.fmt("{s}\n{s}\n", .{
         \\// Use one alignment specifier for CPython 3.15t in translate-c.
         \\#define _Py_ALIGNED_DEF(N, T) _Alignas(_Alignof(T) > (N) ? _Alignof(T) : (N)) T
         \\#include <stddef.h>
         \\#include <Python.h>
+        \\#ifdef Py_TARGET_ABI3T
+        \\PyABIInfo_VAR(zigforge_abi);
+        \\static inline PySlot zigforge_slot(uint16_t id, void *ptr) {
+        \\    PySlot result = PySlot_PTR_STATIC(id, ptr);
+        \\    return result;
+        \\}
+        \\#else
         \\static const PyModuleDef_Base module_head = PyModuleDef_HEAD_INIT;
+        \\#endif
         ,
         options.extra_header,
     }));
     const py = b.addTranslateC(.{ .root_source_file = header, .target = target, .optimize = optimize });
+    if (limited) |value| {
+        py.defineCMacro("Py_LIMITED_API", value);
+        if (threaded_abi) py.defineCMacro("Py_TARGET_ABI3T", value);
+    }
     if (target.result.os.tag == .macos) py.defineCMacro("_Py_USE_GCC_BUILTIN_ATOMICS", "1");
     if (free_threaded) py.defineCMacro("Py_GIL_DISABLED", "1");
     if (b.option([]const u8, "python-include", "Target CPython headers")) |path| {
@@ -70,7 +85,11 @@ pub fn addExtension(b: *std.Build, options: Options) Extension {
     });
     root.addImport("py", py.createModule());
     if (target.result.os.tag == .windows) {
-        const path = b.option([]const u8, "python-lib", "Target CPython import library") orelse import_lib;
+        const library = if (limited != null)
+            b.pathJoin(&.{ std.fs.path.dirname(import_lib).?, if (threaded_abi) "python3t.lib" else "python3.lib" })
+        else
+            import_lib;
+        const path = b.option([]const u8, "python-lib", "Target CPython import library") orelse library;
         root.addObjectFile(.{ .cwd_relative = path });
     }
     const lib = b.addLibrary(.{ .linkage = .dynamic, .name = options.name, .root_module = root });

@@ -1,6 +1,6 @@
 # Zig build scripts
 
-ZigForge 0.6.0 supports automatic builds, an editable local script and a Zig package dependency. Each uses the same helper for the CPython headers, `translate-c`, ABI suffix, free-threaded builds, macOS linker settings and Windows import library.
+ZigForge 0.9.0 supports automatic builds, an editable local script and a Zig package dependency. Each uses the same helper for the CPython headers, `translate-c`, ABI suffix, free-threaded builds, macOS linker settings and Windows import library.
 
 ## Automatic builds
 
@@ -34,7 +34,7 @@ root-source-file = "native/extension.zig"
 build-step = "extension"
 ```
 
-The default entry point is `src/main.zig`. Paths are relative to the project root. The Zig file must export the matching initializer, here `PyInit__fast`. Use `@import("py")` for the translated Python C API and `py.module_head` for the module definition. Include extra source files outside `src/` with `sdist-include`.
+The default entry point is `src/main.zig`. Paths are relative to the project root. The Zig file must export the matching initializer, here `PyInit__fast`. Use `@import("py")` for the translated Python C API and `py.module_head` for a classic module definition. For the opaque ABI, export `PyModExport__fast` and use module slots as shown in the [stable ABI guide](stable-abi.md). Include extra source files outside `src/` with `sdist-include`.
 
 ## Export the script
 
@@ -81,7 +81,7 @@ The result exposes `ext.lib`, `ext.filename`, `ext.python` and `ext.step_name`. 
 The ZigForge source archive is also a Zig package. For a local test, run the following in a Zig project with a `build.zig.zon` manifest.
 
 ```sh
-zig fetch --save=zigforge /absolute/path/to/zigforge/dist/zigforge-0.6.0.tar.gz
+zig fetch --save=zigforge /absolute/path/to/zigforge/dist/zigforge-0.9.0.tar.gz
 ```
 
 Use `const zigforge = @import("zigforge");` in `build.zig` instead of importing a local file. The API is the same. For distribution, fetch a pinned archive URL reachable from the build environment and commit its URL and hash in `build.zig.zon`. A local archive path only works on machines where that file exists. The Python build backend is still declared in `pyproject.toml`.

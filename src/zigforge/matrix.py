@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from .abi import NATIVE
 from .interpreter import Interpreter, discover, select
 from .targets import ALL_TARGETS, parse_target
 
@@ -21,7 +22,8 @@ class Job:
         return f"CPython {self.python.label} / {self.target}"
 
 
-def plan(project, *, requests, targets, find, dry_run):
+def plan(project, *, requests, targets, find, dry_run, policy=None):
+    policy = policy or getattr(project.config, "abi", NATIVE)
     platforms = {}
     requested = targets or [project.config.base.get("target", "native")]
     explicit = {parse_target(name).wheel for name in requested if name != "all"}
@@ -39,17 +41,38 @@ def plan(project, *, requests, targets, find, dry_run):
             for req in dict.fromkeys(requests or [sys.executable])
         ]
     for python in candidates:
+        if not policy.supports(python.version.minor, python.threaded):
+            if find:
+                continue
+            raise ValueError(f"CPython {python.label} is incompatible with {policy.name}")
         previous = interpreters.setdefault(python.label, python)
-        if previous.version != python.version:
+        if not policy.minimum and previous.version != python.version:
             raise ValueError(
                 f"{previous.version} and {python.version} would produce the same CPython {python.label} wheel"
             )
 
     jobs = []
-    for python in interpreters.values():
+    # A stable ABI has just one output filename per platform.
+    planned = set()
+    candidates = list(interpreters.values())
+    if policy.minimum:
+        candidates.sort(key=lambda python: python.threaded)
+    for python in candidates:
         for target, spec in platforms.values():
+            if policy.minimum and spec.wheel in planned:
+                continue
             if not spec.supports((python.version.major, python.version.minor)):
-                if find or spec.wheel not in explicit:
+                if (
+                    find
+                    or spec.wheel not in explicit
+                    or (
+                        policy.minimum
+                        and any(
+                            spec.supports((p.version.major, p.version.minor)) and not p.threaded
+                            for p in candidates
+                        )
+                    )
+                ):
                     print(
                         f"Skipping CPython {python.label} / {target} (requires 3.11+)",
                         file=sys.stderr,
@@ -64,6 +87,7 @@ def plan(project, *, requests, targets, find, dry_run):
                 print(f"Skipping CPython {python.label} / {target} (native only)", file=sys.stderr)
                 continue
             jobs.append(Job(python, target))
+            planned.add(spec.wheel)
     if not jobs:
         raise ValueError("No compatible Python and target combinations")
     return jobs
@@ -81,7 +105,7 @@ def _build(job, settings, directory):
     ]
     for key, value in {**settings, "target": job.target}.items():
         command.extend(["-C", f"{key}={value}"])
-    subprocess.run(command, check=True)
+    subprocess.run(command, check=True, stdout=sys.stderr)
     wheels = list(directory.glob("*.whl"))
     if len(wheels) != 1:
         raise RuntimeError(f"Expected one wheel, found {len(wheels)}")
@@ -94,7 +118,7 @@ def build_matrix(jobs, settings, output: Path, workers: int, *, dry_run=False):
     for job in jobs:
         print(f"  {job}", flush=True)
     if dry_run:
-        return
+        return []
     output.mkdir(parents=True, exist_ok=True)
     # Stage separately so no job can replace another job's wheel, even on failure.
     with TemporaryDirectory(dir=output.resolve()) as tmp:
@@ -120,3 +144,4 @@ def build_matrix(jobs, settings, output: Path, workers: int, *, dry_run=False):
         for name, wheel in sorted(results.items()):
             os.replace(wheel, output / name)
             print(output / name)
+        return [output / name for name in sorted(results)]

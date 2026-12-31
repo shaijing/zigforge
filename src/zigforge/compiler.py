@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .buildscript import write_build
 from .config import Options
+from .incremental import cached_build
 from .project import Project
 from .targets import resolve
 from .universal import combine
@@ -58,15 +59,24 @@ def _normalize_musl(binary: Path, arch: str) -> None:
 
 def compile_extension(project: Project, options: Options, prefix: Path) -> Path:
     zig = find_zig()
+    if options.incremental:
+        version = zig_version(zig, project.config.zig_version)
+        return cached_build(
+            project, options, zig, version, prefix, lambda: _build(zig, project, options, prefix)
+        )
     if project.config.zig_version:
         zig_version(zig, project.config.zig_version)
+    return _build(zig, project, options, prefix)
+
+
+def _build(zig, project, options, prefix):
     if not options.target.slices:
         return _compile(zig, project, options, prefix)
 
     # Each slice needs its own headers, build script, install prefix and binary.
     binaries = []
     for request in options.target.slices:
-        target = resolve(request)
+        target = resolve(request, policy=options.target.abi)
         directory = prefix / request
         directory.mkdir()
         binaries.append(_compile(zig, project, replace(options, target=target), directory))
@@ -104,6 +114,10 @@ def _compile(zig: str, project: Project, options: Options, prefix: Path) -> Path
             f"-Dcpu={options.cpu}",
         ]
     )
+    if target.abi.minimum:
+        command.append(f"-Dlimited-api={target.abi.macro}")
+        if target.abi.threaded:
+            command.append("-Dabi3t=true")
     if options.strip is not None:
         command.append(f"-Dstrip={str(options.strip).lower()}")
     if target.zig != "native":
@@ -113,7 +127,7 @@ def _compile(zig: str, project: Project, options: Options, prefix: Path) -> Path
         if isinstance(value, bool):
             value = str(value).lower()
         command.append(f"-D{key}={value}")
-    subprocess.run(command, check=True)
+    subprocess.run(command, check=True, stdout=sys.stderr)
     binary = prefix / (project.module.name + target.suffix)
     if not binary.is_file():
         raise RuntimeError(f"Zig did not produce the expected extension: {binary}")
