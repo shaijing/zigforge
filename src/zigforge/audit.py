@@ -21,7 +21,7 @@ from packaging.utils import canonicalize_name, parse_wheel_filename
 from packaging.version import Version
 from wheel.wheelfile import WheelError, WheelFile
 
-from .universal import verify_universal
+from .universal import verify_macos
 
 
 @dataclass(frozen=True)
@@ -74,21 +74,25 @@ def _contents(wheel):
 
 
 def _check_architecture(wheel, entries, platform):
+    machines = {"win_amd64": 0x8664, "win_arm64": 0xAA64}
     for name, size in entries.items():
-        if platform.endswith("_universal2") and name.endswith((".so", ".dylib")):
+        suffix = Path(name).suffix.lower()
+        if platform.startswith("macosx_") and suffix in (".so", ".dylib"):
             with wheel.open(name) as stream:
-                verify_universal(stream, size)
-        elif platform == "win_arm64" and name.lower().endswith(".pyd"):
+                verify_macos(stream, size, platform)
+        elif platform in machines and suffix in (".pyd", ".dll"):
             with wheel.open(name) as stream:
                 dos = stream.read(64)
                 if len(dos) != 64 or dos[:2] != b"MZ":
                     raise ValueError(f"Invalid PE file: {name}")
-                stream.seek(struct.unpack_from("<I", dos, 60)[0])
-                if stream.read(6) != b"PE\x00\x00\x64\xaa":
-                    raise ValueError(f"Expected a Windows ARM64 extension: {name}")
-        elif platform.startswith("musllinux_") and name.endswith(".so"):
-            machines = {"x86_64": 62, "aarch64": 183}
-            for arch, machine in machines.items():
+                offset = struct.unpack_from("<I", dos, 60)[0]
+                if not 64 <= offset <= size - 6:
+                    raise ValueError(f"Invalid PE file: {name}")
+                stream.seek(offset)
+                if stream.read(6) != struct.pack("<4sH", b"PE\0\0", machines[platform]):
+                    raise ValueError(f"PE architecture does not match {platform}: {name}")
+        elif platform.startswith(("manylinux", "musllinux_", "linux_")) and suffix == ".so":
+            for arch, machine in (("x86_64", 62), ("aarch64", 183)):
                 if platform.endswith("_" + arch):
                     with wheel.open(name) as stream:
                         header = stream.read(20)

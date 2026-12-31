@@ -22,7 +22,7 @@ Both publishing options are independent and disabled by default. They run only a
 - `--release` gives the release job `contents: write`. It creates a GitHub Release with generated notes or replaces matching assets on an existing release.
 - `--pypi` gives only the PyPI job `id-token: write`. Register a [PyPI Trusted Publisher](https://docs.pypi.org/trusted-publishers/adding-a-publisher/) for the repository owner, repository name, workflow filename (default `zigforge.yml`) and environment `pypi`. Configure the GitHub environment and tag rules to restrict who can publish. The workflow invokes `uv publish --trusted-publishing always` without a stored API token.
 
-For ZigForge's own repository, the workflow filename is `build.yml`. Tag pushes create GitHub Releases after the backend and cross-platform tests pass. Set the repository variable `PUBLISH_PYPI=true` after configuring the trusted publisher to enable PyPI uploads.
+For ZigForge's own repository, the workflow filename is `build.yml`. Tag pushes create GitHub Releases after the backend and cross-platform tests pass. Each release contains the wheel, the sdist and a `SHA256SUMS` file. Download all three into the same folder and run `sha256sum -c SHA256SUMS` to check both files. Set the repository variable `PUBLISH_PYPI=true` after configuring the trusted publisher to enable PyPI uploads.
 
 ## Publish locally
 

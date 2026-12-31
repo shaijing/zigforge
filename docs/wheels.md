@@ -8,7 +8,7 @@ zigforge inspect dist/*.whl --json
 zigforge inspect dist/*.whl --audit check
 ```
 
-The default inspection works offline on any host. It reads the archive without importing the extension. It checks paths, duplicate entries, `RECORD` coverage, sizes and hashes, distribution metadata and wheel tags. It also verifies the ELF architecture of musllinux extensions, the machine type of Windows ARM64 extensions and both Mach-O slices in universal2 wheels. JSON output is an array with the filename, distribution, version, tags, file count, uncompressed size in bytes and native library paths. A failed check exits with a nonzero status. These checks verify internal consistency. They do not authenticate the publisher.
+The default inspection works offline on any host. It reads the archive without importing the extension. It checks paths, duplicate entries, `RECORD` coverage, sizes and hashes, distribution metadata and wheel tags. It checks ELF machine types on x86-64 and ARM64 Linux, PE machine types on Windows x64 and ARM64, and Mach-O CPU types on macOS, including both universal2 slices. JSON output is an array with the filename, distribution, version, tags, file count, uncompressed size in bytes and native library paths. A failed check exits with a nonzero status. These checks verify internal consistency. They do not authenticate the publisher.
 
 ## Check or repair native dependencies
 

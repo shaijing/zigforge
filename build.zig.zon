@@ -1,6 +1,6 @@
 .{
     .name = .zigforge,
-    .version = "0.9.0",
+    .version = "1.0.0",
     .fingerprint = 0x664bd5d42f57c34a,
     .minimum_zig_version = "0.17.1",
     .paths = .{

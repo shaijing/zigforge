@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import struct
 import unittest
 from contextlib import redirect_stdout
 from io import StringIO
@@ -23,11 +24,19 @@ class AuditTests(unittest.TestCase):
         self.root = Path(temp.name)
         self.wheel = self.create()
 
-    def create(self, platform="manylinux_2_28_x86_64", tag=None, name="demo"):
+    def create(self, platform="manylinux_2_28_x86_64", tag=None, name="demo", binary=None):
         suffix = f"cp313-cp313-{platform}"
         path = self.root / f"demo-1.0-{suffix}.whl"
         with WheelFile(path, "w") as wheel:
-            wheel.writestr("demo/_native.so", b"native")
+            filename = "demo/_native.so"
+            if platform.startswith("win"):
+                filename = "demo/_native.pyd"
+                default = b"MZ" + bytes(58) + struct.pack("<I4sH", 64, b"PE\0\0", 0x8664)
+            elif platform.startswith("macosx"):
+                default = struct.pack("<8I", 0xFEEDFACF, 0x0100000C, 0, 6, 0, 0, 0, 0)
+            else:
+                default = b"\x7fELF\x02\x01" + bytes(10) + struct.pack("<HH", 3, 62)
+            wheel.writestr(filename, default if binary is None else binary)
             wheel.writestr(
                 "demo-1.0.dist-info/WHEEL",
                 f"Wheel-Version: 1.0\nRoot-Is-Purelib: false\nTag: {tag or suffix}\n",
@@ -49,14 +58,23 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(data["files"], 4)
 
     def test_rejects_mislabeled_binaries(self):
-        for platform in ("macosx_12_0_universal2", "musllinux_1_2_aarch64", "musllinux_1_2_x86_64"):
+        for platform in (
+            "macosx_12_0_universal2",
+            "macosx_12_0_x86_64",
+            "musllinux_1_2_aarch64",
+            "manylinux_2_28_aarch64",
+            "win_arm64",
+        ):
             with self.subTest(platform=platform), self.assertRaises(ValueError):
                 inspect_wheel(self.create(platform))
-        path = self.create("win_arm64")
-        with WheelFile(path, "w") as wheel:
-            wheel.writestr("demo/_native.pyd", b"invalid")
-        with self.assertRaisesRegex(ValueError, "PE file"):
-            inspect_wheel(path)
+        for platform in (
+            "manylinux_2_28_x86_64",
+            "musllinux_1_2_x86_64",
+            "macosx_12_0_arm64",
+            "win_amd64",
+        ):
+            with self.subTest(platform=platform), self.assertRaises(ValueError):
+                inspect_wheel(self.create(platform, binary=b"invalid"))
 
     def test_metadata_and_tags(self):
         with self.assertRaisesRegex(ValueError, "METADATA"):
@@ -67,7 +85,7 @@ class AuditTests(unittest.TestCase):
     def test_modified_file(self):
         with ZipFile(self.wheel) as wheel:
             files = {path: wheel.read(path) for path in wheel.namelist()}
-        files["demo/_native.so"] = b"forged"
+        files["demo/_native.so"] = b"x" * len(files["demo/_native.so"])
         with ZipFile(self.wheel, "w") as wheel:
             for name, data in files.items():
                 wheel.writestr(name, data)

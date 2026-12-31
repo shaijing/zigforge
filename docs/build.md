@@ -4,7 +4,7 @@ Add the following sections to the consuming project's `pyproject.toml`. Replace 
 
 ```toml
 [build-system]
-requires = ["zigforge==0.9.0"]
+requires = ["zigforge==1.0.0"]
 build-backend = "zigforge"
 
 [tool.zigforge]
@@ -168,7 +168,7 @@ zigforge build --matrix --target native --jobs 1
 - `all` selects all nine [supported targets](#supported-targets). Python 3.10 skips Windows ARM64. An explicit request for that unsupported pair fails. Equivalent platform tags are deduplicated.
 - Discovery asks `uv python list` for installed CPython versions, filters by `requires-python` and Python 3.10+, and chooses the newest patch with development headers per ABI. It skips free-threaded cross builds. Requesting one explicitly is an error.
 - Explicit interpreter requests use `uv run` for resolution. uv may download missing interpreters according to its own settings. A dry run disables those downloads and requires the requested interpreters to be installed. Two explicit patch versions that would write the same native ABI wheel are rejected. Stable ABI builds combine compatible requests into a single job per platform.
-- Each matrix job runs `uv build --wheel --python ...` in its own build environment, using the project's declared backend. Make ZigForge 0.9.0 available through the build requirements or set `UV_FIND_LINKS` to the local wheel directory. The CLI's installed version cannot override an older backend pinned in the project.
+- Each matrix job runs `uv build --wheel --python ...` in its own build environment, using the project's declared backend. Make ZigForge 1.0.0 available through the build requirements or set `UV_FIND_LINKS` to the local wheel directory. The CLI's installed version cannot override an older backend pinned in the project.
 - `--jobs` bounds concurrent uv builds. Zig controls compilation within each build. Results are staged separately and copied into the output directory only after every wheel build succeeds. A requested sdist is created once before the wheel builds.
 - Single-interpreter builds without matrix options use the current ZigForge process. The PEP 517 hooks always build one distribution per invocation.
 

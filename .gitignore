@@ -9,3 +9,9 @@ __pycache__/
 
 /.zig-cache/
 /zig-out/
+/examples/*/.zig-cache/
+/examples/*/zig-out/
+/examples/*/dist/
+/examples/*/uv.lock
+/examples/*/src/*/*.so
+/examples/*/src/*/*.pyd

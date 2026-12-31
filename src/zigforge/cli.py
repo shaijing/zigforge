@@ -289,7 +289,7 @@ def _execute(args, report):
 
 
 def _run(args):
-    report = {"command": args.command}
+    report = {"schema_version": 1, "command": args.command}
     machine = getattr(args, "json", False)
     try:
         with redirect_stdout(StringIO()) if machine else nullcontext():
@@ -323,7 +323,11 @@ def main(argv=None) -> int:
     except argparse.ArgumentError as exc:
         options = argv[: argv.index("--")] if "--" in argv else argv
         if "--json" in options:
-            print(json.dumps({"ok": False, "kind": "ArgumentError", "error": str(exc)}))
+            print(
+                json.dumps(
+                    {"schema_version": 1, "ok": False, "kind": "ArgumentError", "error": str(exc)}
+                )
+            )
         else:
             parser.print_usage(sys.stderr)
             print(f"zigforge: {exc}", file=sys.stderr)

@@ -18,6 +18,10 @@ uv build
 
 The example prints `Hello from Zig!`. The last command builds the extension wheel and source archive in `demo-app/dist/`.
 
+To use the [1.0.0 release](https://github.com/shaijing/zigforge/releases/tag/v1.0.0), download its wheel to an empty directory and set `UV_FIND_LINKS` to that directory's absolute path. Run `uvx --from "$UV_FIND_LINKS"/zigforge-1.0.0-py3-none-any.whl zigforge init demo-app` and continue with `cd demo-app` above. Keep the variable set for isolated builds.
+
+Try the [digit sum example](examples/digit-sum/) to see how the Limited API handles Python integers, overflow and type errors.
+
 ## CLI
 
 | Command | Result |
@@ -48,10 +52,10 @@ The example prints `Hello from Zig!`. The last command builds the extension whee
 | `zigforge publish --dry-run` | Check local distributions with uv before publishing |
 | `zigforge clean --dry-run` | Preview project artifacts eligible for cleanup |
 
-Use `uvx --from "$UV_FIND_LINKS"/zigforge-0.9.0-py3-none-any.whl zigforge` in place of `zigforge` to run the local wheel without installing the tool globally.
-
 ## Guides
 
+- [Public API and 1.x compatibility](docs/api.md)
+- [Platform verification](docs/platforms.md) and [release notes](CHANGELOG.md)
 - [Targets, build profiles and matrices](docs/build.md)
 - [Watch mode, incremental builds, tests and JSON](docs/development.md)
 - [Stable ABIs and the Limited API](docs/stable-abi.md)
@@ -65,7 +69,7 @@ Use `uvx --from "$UV_FIND_LINKS"/zigforge-0.9.0-py3-none-any.whl zigforge` in pl
 uv sync --locked
 uv run ruff check
 uv run ruff format --check
-zig fmt --check build.zig build.zig.zon src/zigforge/zig src/zigforge/templates
+zig fmt --check build.zig build.zig.zon src/zigforge/zig src/zigforge/templates examples
 uv run python -I -m unittest discover -s tests
 uv build
 ```

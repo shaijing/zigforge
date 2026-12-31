@@ -74,3 +74,21 @@ def verify_universal(stream, size):
             raise ValueError("Mach-O slice does not match its universal2 header")
         seen.add(cpu)
         start = offset + length
+
+
+def verify_macos(stream, size, platform):
+    """A single-architecture wheel may also carry a universal library."""
+    if platform.endswith("_universal2"):
+        verify_universal(stream, size)
+        return
+    arch = next(
+        (i for i, name in enumerate(("x86_64", "arm64")) if platform.endswith("_" + name)), None
+    )
+    if arch is None:
+        return
+    magic = stream.read(4)
+    stream.seek(0)
+    if magic == struct.pack(">I", _FAT_MAGIC):
+        verify_universal(stream, size)
+    elif _thin_header(stream)[0] != _CPU_TYPES[arch]:
+        raise ValueError(f"Mach-O architecture does not match {platform}")

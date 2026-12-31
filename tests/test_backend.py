@@ -403,6 +403,7 @@ strip = false
         with (
             patch("shutil.which", return_value="zig"),
             patch("subprocess.run", side_effect=self.fake_build) as run,
+            patch("zigforge.backend.inspect_wheel"),
             patch("zigforge.backend.check_native") as audit,
         ):
             backend.build_wheel("dist")
@@ -418,6 +419,7 @@ strip = false
         with (
             patch("shutil.which", return_value="zig"),
             patch("subprocess.run", side_effect=self.fake_build),
+            patch("zigforge.backend.inspect_wheel"),
             patch("zigforge.backend.check_native", side_effect=ValueError("unbundled")),
             self.assertRaisesRegex(ValueError, "unbundled"),
         ):

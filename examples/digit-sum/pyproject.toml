@@ -1,0 +1,18 @@
+[project]
+name = "zigforge-example-digit-sum"
+version = "0.1.0"
+requires-python = ">=3.10"
+
+[build-system]
+requires = ["zigforge==1.0.0"]
+build-backend = "zigforge"
+
+[tool.zigforge]
+module-name = "digit_sum._native"
+python-source = "src"
+abi = "abi3"
+minimum-python = "3.10"
+sdist-include = ["tests/*.py"]
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/**/*.zig" }]
