@@ -7,8 +7,9 @@ from tempfile import TemporaryDirectory
 
 from wheel.wheelfile import WheelFile
 
+from .audit import check_native, inspect_wheel, repair_wheel
 from .compiler import compile_extension
-from .project import Project, sources
+from .project import Project
 
 
 def _metadata(metadata_directory, config_settings, editable):
@@ -41,6 +42,7 @@ def _wheel(wheel_directory, config_settings, metadata_directory, editable):
             raise ValueError("Expected the prepared .dist-info directory")
         if f"Tag: {target.tag}" not in (root / "WHEEL").read_text(encoding="utf-8").splitlines():
             raise ValueError("Prepared metadata does not match the wheel target")
+    files = [] if editable else list(project.wheel_files())
     filename = f"{project.stem}-{target.tag}.whl"
     output = Path(wheel_directory)
     output.mkdir(parents=True, exist_ok=True)
@@ -52,8 +54,8 @@ def _wheel(wheel_directory, config_settings, metadata_directory, editable):
             if editable:
                 wheel.writestr(project.name + ".pth", str(project.source.resolve()) + "\n")
             else:
-                for path in sources(project.package):
-                    wheel.write(str(path), path.relative_to(project.source).as_posix())
+                for path, name in files:
+                    wheel.write(str(path), name)
                 wheel.write(str(binary), destination.as_posix())
             if metadata_directory is not None:
                 for path in sorted(root.rglob("*")):
@@ -72,7 +74,12 @@ def _wheel(wheel_directory, config_settings, metadata_directory, editable):
             with TemporaryDirectory(dir=installed.parent) as staging:
                 staged = shutil.copy2(binary, staging)
                 os.replace(staged, installed)
-        os.replace(stage / filename, output / filename)
+        artifact = stage / filename
+        if options.audit == "check":
+            check_native(artifact, inspect_wheel(artifact))
+        elif options.audit == "repair":
+            artifact = repair_wheel(artifact, stage / "repaired", preserve_tags=True)
+        os.replace(artifact, output / filename)
     return filename
 
 

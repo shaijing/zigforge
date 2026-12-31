@@ -57,6 +57,8 @@ def compile_extension(project: Project, options: Options, prefix: Path) -> Path:
             f"-Dcpu={options.cpu}",
         ]
     )
+    if options.strip is not None:
+        command.append(f"-Dstrip={str(options.strip).lower()}")
     if target.zig != "native":
         command.append(f"-Dtarget={target.zig}")
     command.extend(target.headers(options.headers))

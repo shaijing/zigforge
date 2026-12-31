@@ -66,6 +66,7 @@ pub fn addExtension(b: *std.Build, options: Options) Extension {
         .target = target,
         .optimize = optimize,
         .link_libc = true,
+        .strip = b.option(bool, "strip", "Strip debug information and local symbols"),
     });
     root.addImport("py", py.createModule());
     if (target.result.os.tag == .windows) {

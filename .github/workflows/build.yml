@@ -54,10 +54,19 @@ jobs:
           uv run --no-project --isolated --python "$PYTHON_VERSION" --with dist/*.whl zigforge init demo-app
           cd demo-app
           test ! -e build.zig
-          uv build --python "$PYTHON_VERSION"
+          uv build --python "$PYTHON_VERSION" -Cstrip=true
+          uv run --no-project --isolated --python "$PYTHON_VERSION" --with ../dist/*.whl zigforge inspect --json dist/*.whl
           uv run --no-project --isolated --python "$PYTHON_VERSION" --with dist/*.whl python -I -W error -c 'import demo_app; assert demo_app.hello() == "Hello from Zig!"'
           uv sync --python "$PYTHON_VERSION"
           uv run --no-sync python -I -W error -c 'import demo_app; assert demo_app.hello() == "Hello from Zig!"'
+      - name: Audit, repair and import the native wheel
+        if: matrix.python == '3.15'
+        working-directory: demo-app
+        run: |
+          cli=(uv run --no-project --isolated --python "$PYTHON_VERSION" --with ../dist/*.whl zigforge)
+          "${cli[@]}" inspect --audit check dist/*.whl
+          "${cli[@]}" repair dist/*.whl
+          uv run --no-project --isolated --python "$PYTHON_VERSION" --with wheelhouse/*.whl python -I -W error -c 'import demo_app; assert demo_app.hello() == "Hello from Zig!"'
       - name: Test the installed CLI and a parallel Python matrix
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
         working-directory: demo-app

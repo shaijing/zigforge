@@ -31,14 +31,17 @@ The example prints `Hello from Zig!`. The last command builds the extension whee
 | `zigforge build --python 3.12 3.13 -j 2` | Build two wheels in parallel with uv |
 | `zigforge build --find-interpreters --dry-run` | Preview compatible installed interpreters |
 | `zigforge build --matrix` | Build the Python and target combinations from `pyproject.toml` |
+| `zigforge build --strip --audit check` | Strip debug symbols and check native dependencies |
+| `zigforge inspect dist/*.whl --json` | Validate wheel contents and show a JSON report |
+| `zigforge repair dist/*.whl` | Write verified repaired wheels to `wheelhouse/` |
 | `zigforge build --wheel --sdist` | Build both distributions |
 | `zigforge build --target aarch64-linux-gnu.2.28` | Cross-compile a Linux ARM64 wheel |
 | `zigforge develop` | Rebuild and install the extension in the project's uv environment |
 | `zigforge clean --dry-run` | Preview project artifacts eligible for cleanup |
 
-Use `uvx --from "$UV_FIND_LINKS"/zigforge-0.4.0-py3-none-any.whl zigforge` in place of `zigforge` to run the local wheel without installing the tool globally.
+Use `uvx --from "$UV_FIND_LINKS"/zigforge-0.5.0-py3-none-any.whl zigforge` in place of `zigforge` to run the local wheel without installing the tool globally.
 
-See the [Zig helper guide](docs/zig.md) for custom builds and the [build guide](docs/build.md) for [build profiles](docs/build.md#build-profiles), [Python and target matrices](docs/build.md#build-matrices) and [cleanup](docs/build.md#diagnostics-and-cleanup).
+See [wheel auditing and file selection](docs/wheels.md), the [Zig helper guide](docs/zig.md) for custom builds and the [build guide](docs/build.md) for [build profiles](docs/build.md#build-profiles), [Python and target matrices](docs/build.md#build-matrices) and [cleanup](docs/build.md#diagnostics-and-cleanup).
 
 ## Development
 

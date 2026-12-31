@@ -12,14 +12,7 @@ from pyproject_metadata import StandardMetadata
 
 from ._version import __version__
 from .config import Config, relative
-
-
-def sources(directory):
-    for file in sorted(directory.rglob("*")):
-        if "__pycache__" in file.parts or file.suffix in {".pyd", ".so", ".pyc", ".pyo"}:
-            continue
-        if file.is_file() and not file.is_symlink():
-            yield file
+from .selection import select, sources
 
 
 class Project:
@@ -68,6 +61,7 @@ class Project:
         for path in self.source_files():
             if not path.is_file():
                 raise FileNotFoundError(f"Missing source file: {path}")
+        list(self.wheel_files())
         self.options({"target": "native"}, editable=True)
         # Validate metadata and entry points without invoking Zig.
         list(self.dist_info(self.options().target.tag))
@@ -100,6 +94,18 @@ class Project:
         for path in self.licenses():
             yield "licenses/" + path.as_posix(), path.read_bytes()
 
+    def wheel_files(self):
+        seen = {}
+        for path in select(sources(self.package), self.config.patterns, "wheel"):
+            self._check_path(path)
+            name = path.relative_to(self.source) if path.is_relative_to(self.source) else path
+            if name.parts[0].endswith((".dist-info", ".data")):
+                raise ValueError(f"Reserved wheel destination: {name}")
+            if name in seen:
+                raise ValueError(f"Conflicting wheel files: {seen[name]} and {path}")
+            seen[name] = path
+            yield path, name.as_posix()
+
     def source_files(self, *, exclude=None):
         paths = {Path("pyproject.toml"), *self.licenses()}
         if self.build_file is None:
@@ -113,14 +119,11 @@ class Project:
                 paths.add(self._check_path(self.config.root_source))
         if self.metadata.readme and self.metadata.readme.file:
             paths.add(relative(self.metadata.readme.file))
-        paths.update(sources(self.package))
-        paths.update(sources(Path("src")))
+        candidates = set(sources(self.package))
+        candidates.update(sources(Path("src")))
+        paths.update(select(candidates, self.config.patterns, "sdist"))
         for path in self.config.backend_paths:
             paths.update(sources(relative(path) / "zigforge"))
-        for pattern in self.config.includes:
-            for file in Path().glob(str(relative(pattern))):
-                if file.is_file():
-                    paths.add(file)
         paths.discard(Path("PKG-INFO"))
         for path in sorted(paths):
             if path.absolute() != exclude:

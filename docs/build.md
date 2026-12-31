@@ -4,7 +4,7 @@ Add the following sections to the consuming project's `pyproject.toml`. Replace 
 
 ```toml
 [build-system]
-requires = ["zigforge==0.4.0"]
+requires = ["zigforge==0.5.0"]
 build-backend = "zigforge"
 
 [tool.zigforge]
@@ -61,7 +61,7 @@ uv build --wheel --python 3.13 -Ctarget=x86_64-windows-gnu
 
 Supported cross targets are glibc Linux x86-64 and AArch64, macOS Intel and Apple Silicon, and Windows x86-64 GNU. Defaults are glibc 2.28 and macOS 12. Cross builds require standard CPython and use `uv python install` to cache a matching target distribution under `~/.cache/zigforge`. Use `-Cheaders=/path/to/cache` to reuse a directory populated with `uv python install --install-dir`. The requested CPython patch release must be available for the target.
 
-Platform tags describe the requested Zig baseline. For projects linking additional system libraries, check the wheel's actual portability separately with tools such as `uvx auditwheel show` on Linux.
+Platform tags describe the requested Zig baseline. See [wheel auditing and file selection](wheels.md) to check compatibility, bundle shared libraries, strip symbols and control distribution contents.
 
 ## Generated projects
 
@@ -70,6 +70,8 @@ Platform tags describe the requested Zig baseline. For projects linking addition
 The starter function returns a new Python string on every call and shares no mutable state. On free-threaded CPython the template declares that the module can run without the GIL. Review this declaration before adding methods that share state.
 
 ## Build profiles
+
+Set `strip` in either profile. Set `audit` in the release profile or the base table. Editable builds skip native dependency auditing.
 
 The backend reads the release profile for wheels and the develop profile for editable installs. CLI flags and PEP 517 config settings take precedence over a profile. A profile overrides the base settings. Unspecified settings default to `ReleaseFast` and `baseline`.
 
@@ -103,7 +105,7 @@ threads = 4
 threads = 1
 ```
 
-Each option becomes one Zig argument such as `-Dsimd=true`. Options merge by key. ZigForge reserves the target, CPU, optimization, Python, library, include and extension suffix arguments.
+Each option becomes one Zig argument such as `-Dsimd=true`. Options merge by key. ZigForge reserves the target, CPU, optimization, strip, Python, library, include and extension suffix arguments.
 
 ## Build matrices
 
@@ -143,7 +145,7 @@ zigforge build --matrix --target native --jobs 1
 - `all` expands to glibc 2.28 on x86-64 and ARM64, macOS 12 on Intel and Apple Silicon, and Windows x64 GNU. Equivalent platform tags are deduplicated.
 - Discovery asks `uv python list` for installed CPython versions, filters by `requires-python` and Python 3.10+, and chooses the newest patch with development headers per ABI. It skips free-threaded cross builds. Requesting one explicitly is an error.
 - Explicit interpreter requests use `uv run` for resolution. uv may download missing interpreters according to its own settings. A dry run disables those downloads and requires the requested interpreters to be installed. Two explicit patch versions that would write the same wheel are rejected.
-- Each matrix job runs `uv build --wheel --python ...` in its own build environment, using the project's declared backend. Make ZigForge 0.4.0 available through the build requirements or set `UV_FIND_LINKS` to the local wheel directory. The CLI's installed version cannot override an older backend pinned in the project.
+- Each matrix job runs `uv build --wheel --python ...` in its own build environment, using the project's declared backend. Make ZigForge 0.5.0 available through the build requirements or set `UV_FIND_LINKS` to the local wheel directory. The CLI's installed version cannot override an older backend pinned in the project.
 - `--jobs` bounds concurrent uv builds. Zig controls compilation within each build. Results are staged separately and copied into the output directory only after every wheel build succeeds. A requested sdist is created once before the wheel builds.
 - Single-interpreter builds without matrix options use the current ZigForge process. The PEP 517 hooks always build one distribution per invocation.
 

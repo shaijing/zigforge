@@ -308,3 +308,118 @@ zig-options = { simd = false }
             self.assertRaisesRegex(ValueError, "Expected Zig 0.17.1"),
         ):
             backend.build_wheel("dist")
+
+    def test_file_selection_for_wheel_and_sdist(self):
+        for name in (
+            "assets/deep/keep.json",
+            "assets/manual.md",
+            "assets/wheel.txt",
+            "assets/debug.json",
+            "assets/.venv/skip.json",
+            "lib/demo/private/note",
+            "lib/demo/deep/raw.txt",
+            "lib/extra/__init__.py",
+        ):
+            path = Path(name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        with Path("pyproject.toml").open("a") as stream:
+            stream.write("""
+include = ["assets/**/*.json", "lib/extra/**"]
+exclude = ["**/debug.json", "lib/demo/private", "LICENSE"]
+wheel-include = ["assets/wheel.txt"]
+wheel-exclude = ["lib/demo/**/*.txt"]
+sdist-exclude = ["notes/**"]
+""")
+        with (
+            patch("shutil.which", return_value="zig"),
+            patch("subprocess.run", side_effect=self.fake_build),
+        ):
+            filename = backend.build_wheel("dist")
+        with ZipFile(Path("dist") / filename) as archive:
+            files = set(archive.namelist())
+        self.assertIn("assets/deep/keep.json", files)
+        self.assertIn("assets/wheel.txt", files)
+        self.assertIn("extra/__init__.py", files)
+        self.assertIn("demo_module-1.2.3.dist-info/licenses/LICENSE", files)
+        self.assertFalse(
+            {
+                "assets/debug.json",
+                "assets/manual.md",
+                "demo/deep/raw.txt",
+                "assets/.venv/skip.json",
+                "demo/private/note",
+            }
+            & files
+        )
+        with tarfile.open(Path("dist") / backend.build_sdist("dist")) as archive:
+            files = {n.partition("/")[2] for n in archive.getnames()}
+        self.assertTrue(
+            {
+                "assets/deep/keep.json",
+                "assets/wheel.txt",
+                "lib/extra/__init__.py",
+                "lib/demo/deep/raw.txt",
+                "LICENSE",
+            }
+            <= files
+        )
+        self.assertFalse({"assets/debug.json", "notes/doc.md", "lib/demo/private/note"} & files)
+
+    def test_conflicting_wheel_paths(self):
+        Path("demo").mkdir()
+        Path("demo/__init__.py").touch()
+        with Path("pyproject.toml").open("a") as stream:
+            stream.write('include = ["demo/**"]\n')
+        with self.assertRaisesRegex(ValueError, "Conflicting wheel files"):
+            backend.build_wheel("dist")
+
+    def test_invalid_wheel_options(self):
+        path = Path("pyproject.toml")
+        start = path.read_text()
+        for line in (
+            'include = ["../foo"]',
+            'exclude = ["a**b"]',
+            'strip = "yes"',
+            'audit = "bad"',
+        ):
+            path.write_text(start + line)
+            with self.subTest(line=line), self.assertRaises((ValueError, TypeError)):
+                backend.build_sdist("dist")
+        path.write_text(start)
+        for key in ("strip", "audit"):
+            with self.assertRaises(ValueError):
+                backend.build_wheel("dist", {key: "bad"})
+
+    def test_strip_and_audit_profiles(self):
+        with Path("pyproject.toml").open("a") as stream:
+            stream.write("""
+strip = true
+[tool.zigforge.release]
+audit = "check"
+[tool.zigforge.develop]
+strip = false
+""")
+        with (
+            patch("shutil.which", return_value="zig"),
+            patch("subprocess.run", side_effect=self.fake_build) as run,
+            patch("zigforge.backend.check_native") as audit,
+        ):
+            backend.build_wheel("dist")
+            self.assertIn("-Dstrip=true", run.call_args.args[0])
+            audit.assert_called_once()
+            backend.build_editable("dist")
+            self.assertIn("-Dstrip=false", run.call_args.args[0])
+            backend.build_wheel("dist", {"audit": ["skip"], "strip": "false"})
+            self.assertIn("-Dstrip=false", run.call_args.args[0])
+            audit.assert_called_once()
+
+    def test_failed_audit_does_not_publish_wheel(self):
+        with (
+            patch("shutil.which", return_value="zig"),
+            patch("subprocess.run", side_effect=self.fake_build),
+            patch("zigforge.backend.check_native", side_effect=ValueError("unbundled")),
+            self.assertRaisesRegex(ValueError, "unbundled"),
+        ):
+            backend.build_wheel("dist", {"audit": "check"})
+        self.assertEqual(list(Path("dist").iterdir()), [])

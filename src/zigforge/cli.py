@@ -1,15 +1,18 @@
 """Command line tools for Zig extension projects."""
 
 import argparse
+import json
 import subprocess
 import sys
+from dataclasses import asdict
 from pathlib import Path
 
 from pyproject_metadata import ConfigurationError
 
 from . import __version__, build_sdist, build_wheel
+from .audit import check_native, inspect_wheel, repair_wheel
 from .buildscript import write_build
-from .config import BUILD_OPTIONS, OPTIMIZATIONS
+from .config import AUDIT_MODES, BUILD_OPTIONS, OPTIMIZATIONS
 from .maintenance import clean, doctor
 from .matrix import build_matrix, plan
 from .project import Project
@@ -33,6 +36,14 @@ def _parser():
     python = commands.add_parser("python", help="delegate Python management to uv")
     python.add_argument("action", choices=("list", "find", "install"))
     python.add_argument("arguments", nargs=argparse.REMAINDER)
+
+    inspect = commands.add_parser("inspect", help="verify wheel contents and RECORD")
+    inspect.add_argument("wheels", nargs="+", type=Path)
+    inspect.add_argument("--audit", choices=("skip", "check"), default="skip")
+    inspect.add_argument("--json", action="store_true")
+    repair = commands.add_parser("repair", help="bundle native dependencies and recheck wheels")
+    repair.add_argument("wheels", nargs="+", type=Path)
+    repair.add_argument("-o", "--out-dir", type=Path, default=Path("wheelhouse"))
 
     new = commands.add_parser("init", help="create a project in an empty directory")
     new.add_argument("directory", nargs="?", type=Path, default=Path("."))
@@ -61,11 +72,17 @@ def _parser():
     build.add_argument("--matrix", action="store_true", help="load [tool.zigforge.matrix]")
     build.add_argument("-j", "--jobs", type=int, help="maximum concurrent wheel builds")
     build.add_argument("--dry-run", action="store_true", help="preview builds without compiling")
+    build.add_argument(
+        "--audit", choices=AUDIT_MODES, help="check or repair native wheel dependencies"
+    )
     build.add_argument("--headers", help="cross-compilation header cache")
 
     develop = commands.add_parser("develop", help="rebuild and install with uv sync")
     develop.add_argument("-p", "--python", help="Python version or executable for uv")
     for command in (develop, build):
+        command.add_argument(
+            "--strip", action=argparse.BooleanOptionalAction, help="strip symbols at link time"
+        )
         command.add_argument("--cpu", help="Zig CPU model and features")
         command.add_argument("--optimize", choices=OPTIMIZATIONS)
     return parser
@@ -118,6 +135,24 @@ def main(argv=None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     try:
+        if args.command == "inspect":
+            reports = []
+            for path in args.wheels:
+                report = inspect_wheel(path)
+                if args.audit == "check":
+                    check_native(path, report)
+                reports.append(asdict(report))
+                if not args.json:
+                    print(f"{path.name} OK  {report.files} files  {report.size} bytes")
+                    for binary in report.binaries:
+                        print(f"  {binary}")
+            if args.json:
+                print(json.dumps(reports, indent=2))
+            return 0
+        if args.command == "repair":
+            for path in args.wheels:
+                print(repair_wheel(path, args.out_dir))
+            return 0
         if args.command == "python":
             return subprocess.run(
                 ["uv", "python", args.action, *args.arguments], check=False
@@ -155,7 +190,7 @@ def main(argv=None) -> int:
             return 0
 
         settings = {
-            key: value
+            key: str(value).lower() if isinstance(value, bool) else value
             for key, value in vars(args).items()
             if key in BUILD_OPTIONS and key != "target" and value is not None
         }

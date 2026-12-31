@@ -7,9 +7,19 @@ from pathlib import Path
 from .targets import Target, parse_target, resolve
 
 OPTIMIZATIONS = ("Debug", "ReleaseFast", "ReleaseSafe", "ReleaseSmall")
-BUILD_OPTIONS = ("target", "headers", "cpu", "optimize")
-_PROFILE_KEYS = {"cpu", "optimize", "zig-options"}
+AUDIT_MODES = ("skip", "check", "repair")
+BUILD_OPTIONS = ("target", "headers", "cpu", "optimize", "strip", "audit")
+FILE_OPTIONS = (
+    "include",
+    "exclude",
+    "wheel-include",
+    "wheel-exclude",
+    "sdist-include",
+    "sdist-exclude",
+)
+_PROFILE_KEYS = {"cpu", "optimize", "zig-options", "strip"}
 _RESERVED = {
+    "strip",
     "target",
     "cpu",
     "optimize",
@@ -45,6 +55,8 @@ def strings(value, name):
 def _string(value, key):
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{key} must be a non-empty string")
+    if key == "audit" and value not in AUDIT_MODES:
+        raise ValueError("audit must be skip, check or repair")
     if key == "optimize" and value not in OPTIMIZATIONS:
         raise ValueError(
             f"Invalid optimize value {value!r}. Expected one of {', '.join(OPTIMIZATIONS)}"
@@ -53,6 +65,8 @@ def _string(value, key):
 
 
 def _profile(data):
+    if "strip" in data and not isinstance(data["strip"], bool):
+        raise TypeError("strip must be a boolean")
     for key in ("optimize", "cpu"):
         if key in data:
             _string(data[key], key)
@@ -74,6 +88,8 @@ class Options:
     optimize: str
     headers: Path
     zig_options: dict
+    strip: bool | None
+    audit: str
 
 
 class Config:
@@ -88,7 +104,7 @@ class Config:
                 *BUILD_OPTIONS,
                 "module-name",
                 "python-source",
-                "sdist-include",
+                *FILE_OPTIONS,
                 "build-file",
                 "root-source-file",
                 "build-step",
@@ -102,10 +118,18 @@ class Config:
         base = self.base
         _profile(base)
         self.profiles = {
-            key: _profile(table(base.get(key, {}), f"tool.zigforge.{key}", _PROFILE_KEYS))
+            key: _profile(
+                table(
+                    base.get(key, {}),
+                    f"tool.zigforge.{key}",
+                    _PROFILE_KEYS | ({"audit"} if key == "release" else set()),
+                )
+            )
             for key in ("release", "develop")
         }
-        for key in ("headers", "target", "zig-version"):
+        if "audit" in self.profiles["release"]:
+            _string(self.profiles["release"]["audit"], "audit")
+        for key in ("headers", "target", "zig-version", "audit"):
             if key in base:
                 _string(base[key], key)
         self.matrix = table(
@@ -135,7 +159,15 @@ class Config:
             raise ValueError("module-name must be a dotted name such as 'package._native'")
         self.module = Path(*parts)
         self.source = relative(_string(base.get("python-source", "python"), "python-source"))
-        self.includes = strings(base.get("sdist-include", []), "sdist-include")
+        self.patterns = {}
+        for key in FILE_OPTIONS:
+            patterns = strings(base.get(key, []), key)
+            for pattern in patterns:
+                if not relative(pattern).parts or any(
+                    "**" in part and part != "**" for part in Path(pattern).parts
+                ):
+                    raise ValueError(f"Invalid {key} glob: {pattern}")
+            self.patterns[key] = patterns
         build = data.get("build-system", {})
         if not isinstance(build, dict):
             raise TypeError("[build-system] must be a table")
@@ -146,17 +178,27 @@ class Config:
     def options(self, settings=None, *, editable=False):
         profile = self.profiles["develop" if editable else "release"]
 
-        def option(key, default):
+        def setting(key, default):
             value = (settings or {}).get(key, profile.get(key, self.base.get(key, default)))
             if isinstance(value, list) and len(value) == 1:
                 value = value[0]
-            return _string(value, key)
+            return value
 
+        def option(key, default):
+            return _string(setting(key, default), key)
+
+        strip = setting("strip", None)
+        if isinstance(strip, str) and strip.lower() in ("true", "false"):
+            strip = strip.lower() == "true"
+        if strip is not None and not isinstance(strip, bool):
+            raise ValueError("strip must be true or false")
         target = resolve(option("target", "native"))
         if editable and target.distribution:
             raise ValueError("Editable installs require a native target")
         return Options(
             target=target,
+            strip=strip,
+            audit="skip" if editable else option("audit", "skip"),
             cpu=option("cpu", "baseline"),
             optimize=option("optimize", "ReleaseFast"),
             headers=Path(option("headers", "~/.cache/zigforge")).expanduser().resolve(),
