@@ -251,3 +251,60 @@ sdist-include = ["notes/*.md"]
             self.assertRaises(ValueError),
         ):
             backend.prepare_metadata_for_build_editable("metadata", {"target": "aarch64-macos"})
+
+    def test_custom_build_file_step_and_profiles(self):
+        Path("build.zig").rename("custom.zig")
+        Path("custom.zig.zon").touch()
+        with Path("pyproject.toml").open("a") as stream:
+            stream.write("""
+build-file = "custom.zig"
+build-step = "wheel"
+zig-version = "0.17.1"
+cpu = "baseline"
+[tool.zigforge.zig-options]
+simd = true
+threads = 2
+[tool.zigforge.release]
+optimize = "ReleaseSmall"
+[tool.zigforge.develop]
+optimize = "Debug"
+zig-options = { simd = false }
+""")
+        archive = backend.build_sdist("dist")
+        with tarfile.open(Path("dist") / archive) as tar:
+            self.assertIn("demo_module-1.2.3/custom.zig.zon", tar.getnames())
+            self.assertIn("demo_module-1.2.3/custom.zig", tar.getnames())
+        with (
+            patch("shutil.which", return_value="zig"),
+            patch("subprocess.check_output", return_value="0.17.1\n"),
+            patch("subprocess.run", side_effect=self.fake_build) as run,
+        ):
+            backend.build_wheel("dist")
+            command = run.call_args.args[0]
+            self.assertEqual(command[:5], ["zig", "build", "wheel", "--build-file", "custom.zig"])
+            self.assertIn("-Doptimize=ReleaseSmall", command)
+            self.assertIn("-Dsimd=true", command)
+            backend.build_editable("dist")
+            command = run.call_args.args[0]
+            self.assertIn("-Doptimize=Debug", command)
+            self.assertIn("-Dsimd=false", command)
+            self.assertIn("-Dthreads=2", command)
+            backend.build_wheel("dist", {"optimize": "ReleaseSafe", "cpu": ["native"]})
+            self.assertIn("-Doptimize=ReleaseSafe", run.call_args.args[0])
+            self.assertIn("-Dcpu=native", run.call_args.args[0])
+
+    def test_rejects_reserved_zig_options(self):
+        with Path("pyproject.toml").open("a") as stream:
+            stream.write('zig-options = { python = "bad" }\n')
+        with self.assertRaisesRegex(ValueError, "reserved"):
+            backend.build_sdist("dist")
+
+    def test_zig_version_mismatch(self):
+        with Path("pyproject.toml").open("a") as stream:
+            stream.write('zig-version = "0.17.1"\n')
+        with (
+            patch("shutil.which", return_value="zig"),
+            patch("subprocess.check_output", return_value="0.16.0\n"),
+            self.assertRaisesRegex(ValueError, "Expected Zig 0.17.1"),
+        ):
+            backend.build_wheel("dist")

@@ -79,3 +79,105 @@ class CliTests(unittest.TestCase):
         Path("pyproject.toml").write_text('[project]\nname="demo"\nversion="1"\n')
         self.assertEqual(self.invoke("build"), 1)
         self.assertIn("[tool.zigforge]", self.stderr.getvalue())
+
+    def test_check_does_not_compile(self):
+        self.invoke("init", "--name", "demo")
+        with patch("subprocess.run") as run:
+            self.assertEqual(self.invoke("check"), 0)
+            Path("build.zig").unlink()
+            self.assertEqual(self.invoke("check"), 1)
+            self.assertIn("build.zig", self.stderr.getvalue())
+        run.assert_not_called()
+
+    def test_doctor_reports_multiple_errors(self):
+        with (
+            patch("shutil.which", return_value=None),
+            patch("subprocess.check_output", return_value="uv 1"),
+        ):
+            self.assertEqual(self.invoke("doctor"), 1)
+        report = self.stdout.getvalue()
+        self.assertIn("[error] project", report)
+        self.assertIn("Zig not found", report)
+        self.assertIn("uv 1", report)
+
+    def test_clean_scoped_and_dry_run(self):
+        self.invoke("init", "--name", "demo")
+        artifacts = [
+            Path("dist/demo-0.1.0-py3-none-any.whl"),
+            Path("dist/demo-0.1.0.tar.gz"),
+            Path("src/demo/_native.cpython-313-x86_64-linux-gnu.so"),
+            Path("src/demo/_native.cp313-win_amd64.pyd"),
+        ]
+        keep = [
+            Path("dist/demo_extra-0.1.0-py3-none-any.whl"),
+            Path("dist/notes.txt"),
+            Path("src/demo/_native.py"),
+            Path("src/demo/user.so"),
+            Path(".venv/pyvenv.cfg"),
+        ]
+        cache = Path(".zig-cache/test")
+        for path in [*artifacts, *keep, cache]:
+            path.parent.mkdir(exist_ok=True)
+            path.touch()
+        self.assertEqual(self.invoke("clean", "--dry-run", "--cache"), 0)
+        self.assertTrue(all(path.exists() for path in [*artifacts, cache]))
+        self.assertEqual(self.invoke("clean"), 0)
+        self.assertFalse(any(path.exists() for path in artifacts))
+        self.assertTrue(cache.exists())
+        self.assertEqual(self.invoke("clean", "--cache"), 0)
+        self.assertFalse(cache.exists())
+        self.assertTrue(all(path.exists() for path in keep))
+
+    def test_clean_does_not_follow_output_links(self):
+        self.invoke("init", "--name", "demo")
+        with TemporaryDirectory() as other:
+            archive = Path(other, "demo-0.1.0.tar.gz")
+            archive.touch()
+            try:
+                Path("dist").symlink_to(other, target_is_directory=True)
+            except OSError as exc:
+                self.skipTest(str(exc))
+            self.assertEqual(self.invoke("clean"), 1)
+            self.assertTrue(archive.exists())
+
+    def test_python_subcommand_delegates_to_uv(self):
+        with patch("subprocess.run") as run:
+            run.return_value.returncode = 0
+            self.assertEqual(self.invoke("python", "list", "--only-installed"), 0)
+            run.assert_called_once_with(["uv", "python", "list", "--only-installed"], check=False)
+
+    def test_matrix_cli_overrides_and_dry_run(self):
+        self.invoke("init", "--name", "demo")
+        with Path("pyproject.toml").open("a") as stream:
+            stream.write("""
+[tool.zigforge.matrix]
+python = ["3.10"]
+targets = ["native"]
+jobs = 1
+""")
+        with patch("subprocess.check_output", return_value='["cpython", "3.12.4", false]') as probe:
+            self.assertEqual(
+                self.invoke(
+                    "build", "--matrix", "-p", "3.12", "--target", "all", "-j", "2", "--dry-run"
+                ),
+                0,
+            )
+            self.assertIn("--no-python-downloads", probe.call_args.args[0])
+        self.assertIn("5 wheel(s), up to 2", self.stdout.getvalue())
+        self.assertIn("CPython 3.12", self.stdout.getvalue())
+        self.assertFalse(Path("dist").exists())
+
+    def test_bad_matrix_settings(self):
+        self.invoke("init", "--name", "demo")
+        path = Path("pyproject.toml")
+        start = path.read_text()
+        for invalid in (
+            "jobs = true",
+            "jobs = 0",
+            "python = []",
+            'targets = ["bad"]',
+            'python = "3.11"',
+        ):
+            with self.subTest(invalid=invalid):
+                path.write_text(start + "\n[tool.zigforge.matrix]\n" + invalid)
+                self.assertEqual(self.invoke("check"), 1)

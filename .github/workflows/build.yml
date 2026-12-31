@@ -57,6 +57,19 @@ jobs:
           uv run --no-project --isolated --python "$PYTHON_VERSION" --with dist/*.whl python -I -W error -c 'import demo_app; assert demo_app.hello() == "Hello from Zig!"'
           uv sync --python "$PYTHON_VERSION"
           uv run --no-sync python -I -W error -c 'import demo_app; assert demo_app.hello() == "Hello from Zig!"'
+      - name: Test the installed CLI and a parallel Python matrix
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
+        working-directory: demo-app
+        run: |
+          export UV_FIND_LINKS="$GITHUB_WORKSPACE/dist"
+          cli=(uv run --no-project --isolated --python "$PYTHON_VERSION" --with ../dist/*.whl zigforge)
+          "${cli[@]}" check
+          "${cli[@]}" doctor
+          "${cli[@]}" build --python 3.10 3.13 --jobs 2 --out-dir matrix
+          for minor in 10 13; do
+            uv run --no-project --isolated --python "3.$minor" --with matrix/*-cp3"$minor"-*.whl python -I -c 'import demo_app; assert demo_app.hello() == "Hello from Zig!"'
+          done
+          "${cli[@]}" clean --dry-run --out-dir matrix
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
         with:

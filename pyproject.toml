@@ -1,6 +1,6 @@
 [project]
 name = "zigforge"
-version = "0.1.0"
+version = "0.3.0"
 description = "PEP 517 build backend for CPython extensions built with Zig"
 requires-python = ">=3.10"
 readme = "README.md"

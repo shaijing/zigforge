@@ -11,17 +11,7 @@ else:
 from pyproject_metadata import StandardMetadata
 
 from ._version import __version__
-from .targets import resolve
-
-OPTIMIZATIONS = ("Debug", "ReleaseFast", "ReleaseSafe", "ReleaseSmall")
-BUILD_OPTIONS = ("target", "headers", "cpu", "optimize")
-
-
-def _relative(path):
-    path = Path(path)
-    if path.anchor or ".." in path.parts:
-        raise ValueError(f"Expected a project-relative path, got {path}")
-    return path
+from .config import Config, relative
 
 
 def sources(directory):
@@ -43,37 +33,11 @@ class Project:
         self.stem = f"{self.name}-{self.metadata.version}"
         self.info = self.stem + ".dist-info"
         self.root = Path.cwd().resolve()
-        tools = data.get("tool", {})
-        self.config = tools.get("zigforge") if isinstance(tools, dict) else None
-        if self.config is None:
-            raise ValueError("Missing [tool.zigforge] table in pyproject.toml")
-        if not isinstance(self.config, dict):
-            raise TypeError("[tool.zigforge] must be a table")
-        unknown = self.config.keys() - {
-            *BUILD_OPTIONS,
-            "module-name",
-            "python-source",
-            "sdist-include",
-        }
-        if unknown:
-            raise ValueError(f"Unknown [tool.zigforge] option: {min(unknown)}")
-        for key in (*BUILD_OPTIONS, "python-source", "module-name"):
-            if key in self.config and not isinstance(self.config[key], str):
-                raise ValueError(f"{key} must be a string")
-        includes = self.config.get("sdist-include", [])
-        if not isinstance(includes, list) or not all(isinstance(p, str) and p for p in includes):
-            raise ValueError("sdist-include must be a list of file patterns")
-        self.backend_paths = data.get("build-system", {}).get("backend-path", [])
-        if not isinstance(self.backend_paths, list) or not all(
-            isinstance(p, str) for p in self.backend_paths
-        ):
-            raise ValueError("backend-path must be a list of directories")
-        parts = self.config.get("module-name", "").split(".")
-        if len(parts) < 2 or not all(part.isidentifier() for part in parts):
-            raise ValueError("module-name must be a dotted name such as 'package._native'")
-        self.module = Path(*parts)
-        self.source = _relative(self.config.get("python-source", "python"))
-        self.package = self.source / parts[0]
+        self.config = Config(data)
+        self.build_file = self._check_path(self.config.build_file)
+        self.module = self.config.module
+        self.source = self.config.source
+        self.package = self.source / self.module.parts[0]
         parent = self._check_path(self.source / self.module.parent)
         if not parent.is_dir():
             raise FileNotFoundError(f"Missing Python package directory: {parent}")
@@ -84,29 +48,21 @@ class Project:
             raise ValueError(f"Invalid source file: {path}")
         return path
 
-    def target(self, settings, *, editable=False):
-        target = resolve(self.option(settings, "target", "native"))
-        if editable and target.distribution:
-            raise ValueError("Editable installs require a native target")
-        return target
+    def options(self, settings=None, *, editable=False):
+        return self.config.options(settings, editable=editable)
 
-    def option(self, settings, key, default):
-        value = (settings or {}).get(key, self.config.get(key, default))
-        if isinstance(value, list) and len(value) == 1:
-            value = value[0]
-        if not isinstance(value, str) or not value:
-            raise ValueError(f"Expected one value for {key}")
-        if key == "optimize" and value not in OPTIMIZATIONS:
-            raise ValueError(
-                f"Invalid optimize value {value!r}. Expected one of {', '.join(OPTIMIZATIONS)}"
-            )
-        return value
+    def check(self):
+        for path in self.source_files():
+            if not path.is_file():
+                raise FileNotFoundError(f"Missing source file: {path}")
+        # Validate metadata and entry points without invoking Zig.
+        list(self.dist_info(self.options().target.tag))
 
     def licenses(self):
         files = list(self.metadata.license_files or [])
         if legacy := getattr(self.metadata.license, "file", None):
             files.append(legacy)
-        return [self._check_path(_relative(path)) for path in files]
+        return [self._check_path(relative(path)) for path in files]
 
     def dist_info(self, tag):
         yield "METADATA", self.metadata.as_rfc822().as_bytes()
@@ -131,17 +87,18 @@ class Project:
             yield "licenses/" + path.as_posix(), path.read_bytes()
 
     def source_files(self, *, exclude=None):
-        paths = {Path("pyproject.toml"), Path("build.zig"), *self.licenses()}
+        paths = {Path("pyproject.toml"), self.build_file, *self.licenses()}
         if self.metadata.readme and self.metadata.readme.file:
-            paths.add(_relative(self.metadata.readme.file))
-        if Path("build.zig.zon").is_file():
-            paths.add(Path("build.zig.zon"))
+            paths.add(relative(self.metadata.readme.file))
+        manifest = self.build_file.with_name(self.build_file.name + ".zon")
+        if manifest.is_file():
+            paths.add(manifest)
         paths.update(sources(self.package))
         paths.update(sources(Path("src")))
-        for path in self.backend_paths:
-            paths.update(sources(_relative(path) / "zigforge"))
-        for pattern in self.config.get("sdist-include", []):
-            for file in Path().glob(str(_relative(pattern))):
+        for path in self.config.backend_paths:
+            paths.update(sources(relative(path) / "zigforge"))
+        for pattern in self.config.includes:
+            for file in Path().glob(str(relative(pattern))):
                 if file.is_file():
                     paths.add(file)
         paths.discard(Path("PKG-INFO"))

@@ -58,14 +58,29 @@ def _host():
     return None
 
 
-def resolve(request: str = "native") -> Target:
-    if sys.implementation.name != "cpython" or sys.version_info < (3, 10):
-        raise RuntimeError("zigforge requires CPython 3.10 or later")
+ALL_TARGETS = (
+    "x86_64-linux-gnu.2.28",
+    "aarch64-linux-gnu.2.28",
+    "x86_64-macos.12.0",
+    "aarch64-macos.12.0",
+    "x86_64-windows-gnu",
+)
+
+
+@dataclass(frozen=True)
+class Platform:
+    zig: str
+    wheel: str
+    distribution: str | None
+    suffix: str
+
+
+def parse_target(request: str) -> Platform:
+    """Normalize a platform without assuming the CLI's Python ABI."""
     host = _host()
     native = request == "native"
     if native:
         request = host or ""
-    abi = f"{sys.version_info.major}{sys.version_info.minor}"
     if match := re.fullmatch(r"(x86_64|aarch64)-linux-gnu(?:\.2\.(\d+))?", request):
         arch, minor = match.groups()
         minor = int(minor or 28)
@@ -74,7 +89,7 @@ def resolve(request: str = "native") -> Target:
         family = f"{arch}-linux-gnu"
         zig = f"{family}.2.{minor}"
         wheel = f"manylinux_2_{minor}_{arch}"
-        suffix = f".cpython-{abi}-{family}.so"
+        suffix = ".cpython-{abi}-" + family + ".so"
         distribution = f"linux-{arch}-gnu"
     elif match := re.fullmatch(r"(x86_64|aarch64)-macos(?:\.(\d+)\.0)?(?:-none)?", request):
         arch, major = match.groups()
@@ -84,12 +99,12 @@ def resolve(request: str = "native") -> Target:
         family = f"{arch}-macos"
         zig = f"{family}.{major}.0-none"
         wheel = f"macosx_{major}_0_{'arm64' if arch == 'aarch64' else arch}"
-        suffix = f".cpython-{abi}-darwin.so"
+        suffix = ".cpython-{abi}-darwin.so"
         distribution = f"macos-{arch}-none"
     elif request == "x86_64-windows-gnu":
         family = zig = request
         wheel = "win_amd64"
-        suffix = f".cp{abi}-win_amd64.pyd"
+        suffix = ".cp{abi}-win_amd64.pyd"
         distribution = "windows-x86_64-none"
     elif native:
         # Leave other native architectures and libc variants to the host.
@@ -99,9 +114,17 @@ def resolve(request: str = "native") -> Target:
     else:
         raise ValueError(f"Unsupported Zig target: {request!r}")
 
-    tag = next(cpython_tags(platforms=[wheel]))
     if family == host:
-        return Target(zig, str(tag), sysconfig.get_config_var("EXT_SUFFIX"))
-    if tag.abi != f"cp{abi}":
+        return Platform(zig, wheel, None, sysconfig.get_config_var("EXT_SUFFIX"))
+    return Platform(zig, wheel, distribution, suffix)
+
+
+def resolve(request: str = "native") -> Target:
+    if sys.implementation.name != "cpython" or sys.version_info < (3, 10):
+        raise RuntimeError("zigforge requires CPython 3.10 or later")
+    spec = parse_target(request)
+    abi = f"{sys.version_info.major}{sys.version_info.minor}"
+    tag = next(cpython_tags(platforms=[spec.wheel]))
+    if spec.distribution and tag.abi != f"cp{abi}":
         raise ValueError("Cross-compilation requires a standard, non-debug CPython interpreter")
-    return Target(zig, str(tag), suffix, distribution)
+    return Target(spec.zig, str(tag), spec.suffix.format(abi=abi), spec.distribution)

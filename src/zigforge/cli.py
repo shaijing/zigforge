@@ -8,7 +8,10 @@ from pathlib import Path
 from pyproject_metadata import ConfigurationError
 
 from . import __version__, build_sdist, build_wheel
-from .project import BUILD_OPTIONS, OPTIMIZATIONS, Project
+from .config import BUILD_OPTIONS, OPTIMIZATIONS
+from .maintenance import clean, doctor
+from .matrix import build_matrix, plan
+from .project import Project
 from .scaffold import init
 
 
@@ -17,15 +20,38 @@ def _parser():
     parser.add_argument("--version", action="version", version=f"zigforge {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
 
+    commands.add_parser("check", help="validate configuration and source files without building")
+    commands.add_parser("doctor", help="diagnose the current project and local toolchain")
+    cleanup = commands.add_parser(
+        "clean", help="remove project wheels, sdists and editable extensions"
+    )
+    cleanup.add_argument("-o", "--out-dir", type=Path, default=Path("dist"))
+    cleanup.add_argument("--dry-run", action="store_true", help="list files without removing them")
+    cleanup.add_argument("--cache", action="store_true", help="also remove the local .zig-cache")
+
+    python = commands.add_parser("python", help="delegate Python management to uv")
+    python.add_argument("action", choices=("list", "find", "install"))
+    python.add_argument("arguments", nargs=argparse.REMAINDER)
+
     new = commands.add_parser("init", help="create a project in an empty directory")
     new.add_argument("directory", nargs="?", type=Path, default=Path("."))
     new.add_argument("--name", help="distribution name (defaults to the directory name)")
 
-    build = commands.add_parser("build", help="build a wheel for the running CPython")
+    build = commands.add_parser("build", help="build wheels and source archives")
     build.add_argument("-o", "--out-dir", type=Path, default=Path("dist"))
     build.add_argument("--wheel", action="store_true", help="build a wheel (default)")
     build.add_argument("--sdist", action="store_true", help="build a source archive")
-    build.add_argument("--target", help="Zig target, e.g. aarch64-linux-gnu.2.28")
+    selection = build.add_mutually_exclusive_group()
+    selection.add_argument(
+        "-p", "--python", nargs="+", action="extend", help="uv Python requests or paths"
+    )
+    selection.add_argument(
+        "--find-interpreters", action="store_true", help="use installed compatible CPython versions"
+    )
+    build.add_argument("--target", nargs="+", action="extend", help="Zig targets, native or all")
+    build.add_argument("--matrix", action="store_true", help="load [tool.zigforge.matrix]")
+    build.add_argument("-j", "--jobs", type=int, help="maximum concurrent wheel builds")
+    build.add_argument("--dry-run", action="store_true", help="preview builds without compiling")
     build.add_argument("--headers", help="cross-compilation header cache")
 
     develop = commands.add_parser("develop", help="rebuild and install with uv sync")
@@ -36,19 +62,77 @@ def _parser():
     return parser
 
 
+def _build(args, settings, parser):
+    targets = args.target
+    batch = (
+        args.matrix
+        or args.python is not None
+        or args.find_interpreters
+        or args.jobs is not None
+        or (targets is not None and (len(targets) > 1 or targets == ["all"]))
+    )
+    if args.sdist and not args.wheel and (batch or settings or targets):
+        parser.error("wheel options require --wheel when building an sdist")
+    if args.jobs is not None and args.jobs < 1:
+        parser.error("--jobs must be a positive integer")
+    if args.sdist:
+        if args.dry_run:
+            print(args.out_dir / (Project().stem + ".tar.gz"))
+        else:
+            print(args.out_dir / build_sdist(args.out_dir))
+        if not args.wheel:
+            return
+
+    if not batch and not args.dry_run:
+        if targets:
+            settings["target"] = targets[0]
+        print(args.out_dir / build_wheel(args.out_dir, settings))
+        return
+
+    project = Project()
+    matrix = project.config.matrix if args.matrix else {}
+    if args.matrix and not matrix:
+        raise ValueError("Missing or empty [tool.zigforge.matrix]")
+    jobs = plan(
+        project,
+        requests=args.python or matrix.get("python"),
+        targets=targets or matrix.get("targets"),
+        find=args.find_interpreters,
+        dry_run=args.dry_run,
+    )
+    build_matrix(
+        jobs, settings, args.out_dir, args.jobs or matrix.get("jobs", 1), dry_run=args.dry_run
+    )
+
+
 def main(argv=None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     try:
+        if args.command == "python":
+            return subprocess.run(
+                ["uv", "python", args.action, *args.arguments], check=False
+            ).returncode
         if args.command == "init":
             init(args.directory, args.name)
             print(f"Created {args.directory.resolve()}")
             return 0
 
+        if args.command == "check":
+            project = Project()
+            project.check()
+            print(f"{project.stem} OK")
+            return 0
+        if args.command == "doctor":
+            return doctor()
+        if args.command == "clean":
+            clean(Project(), args.out_dir, dry_run=args.dry_run, cache=args.cache)
+            return 0
+
         settings = {
             key: value
             for key, value in vars(args).items()
-            if key in BUILD_OPTIONS and value is not None
+            if key in BUILD_OPTIONS and key != "target" and value is not None
         }
         if args.command == "develop":
             name = Project().name
@@ -59,12 +143,7 @@ def main(argv=None) -> int:
                 command.extend(["--config-settings-package", f"{name}:{key}={value}"])
             subprocess.run(command, check=True)
         else:
-            if args.sdist and not args.wheel and settings:
-                parser.error("wheel options require --wheel when building an sdist")
-            if args.sdist:
-                print(args.out_dir / build_sdist(args.out_dir))
-            if args.wheel or not args.sdist:
-                print(args.out_dir / build_wheel(args.out_dir, settings))
+            _build(args, settings, parser)
     except (
         OSError,
         ValueError,

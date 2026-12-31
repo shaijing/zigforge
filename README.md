@@ -24,13 +24,19 @@ The example prints `Hello from Zig!`. The last command builds the extension whee
 | --- | --- |
 | `zigforge init my-app` | Create a project with Python and Zig sources under `src/` |
 | `zigforge build` | Build a wheel for the current CPython |
+| `zigforge check` | Check configuration, metadata and source files without compiling |
+| `zigforge doctor` | Diagnose the project, Zig, uv and CPython headers |
+| `zigforge build --python 3.12 3.13 -j 2` | Build two wheels in parallel with uv |
+| `zigforge build --find-interpreters --dry-run` | Preview compatible installed interpreters |
+| `zigforge build --matrix` | Build the Python and target combinations from `pyproject.toml` |
 | `zigforge build --wheel --sdist` | Build both distributions |
 | `zigforge build --target aarch64-linux-gnu.2.28` | Cross-compile a Linux ARM64 wheel |
 | `zigforge develop` | Rebuild and install the extension in the project's uv environment |
+| `zigforge clean --dry-run` | Preview project artifacts eligible for cleanup |
 
-Use `uvx --from "$UV_FIND_LINKS"/zigforge-0.1.0-py3-none-any.whl zigforge` in place of `zigforge` to run the local wheel without installing the tool globally.
+Use `uvx --from "$UV_FIND_LINKS"/zigforge-0.3.0-py3-none-any.whl zigforge` in place of `zigforge` to run the local wheel without installing the tool globally.
 
-See the [build guide](docs/build.md) for existing projects, target settings, the Zig build step and editable installs.
+See the [build guide](docs/build.md) for [build profiles](docs/build.md#build-profiles), [Python and target matrices](docs/build.md#build-matrices) and [cleanup](docs/build.md#diagnostics-and-cleanup).
 
 ## Development
 
