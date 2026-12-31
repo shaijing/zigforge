@@ -1,0 +1,174 @@
+"""Test the installed backend against a separate minimal project."""
+
+import os
+import sys
+import sysconfig
+import tarfile
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from zipfile import ZipFile
+
+import zigbuild_python as backend
+from zigbuild_python.targets import resolve
+
+
+class TargetTests(unittest.TestCase):
+    def test_native_abi(self):
+        target = resolve()
+        self.assertEqual(target.suffix, sysconfig.get_config_var("EXT_SUFFIX"))
+        self.assertEqual(target.headers(Path("unused")), [])
+        abi = f"cp{sys.version_info.major}{sys.version_info.minor}"
+        self.assertTrue(target.tag.startswith(f"{abi}-{abi}"))
+
+    def test_unknown_target(self):
+        for target in ("linux", "x86_64-linux-gnu.2.10", "x86_64-windows-msvc"):
+            with self.assertRaises(ValueError):
+                resolve(target)
+
+    @unittest.skipIf(sysconfig.get_config_var("Py_GIL_DISABLED"), "standard ABI only")
+    def test_cross_targets(self):
+        with patch("zigbuild_python.targets._host", return_value="x86_64-linux-gnu"):
+            for spec, platform, suffix in (
+                ("aarch64-linux-gnu.2.28", "manylinux_2_28_aarch64", "-aarch64-linux-gnu.so"),
+                ("aarch64-macos.12.0", "macosx_12_0_arm64", "-darwin.so"),
+                ("x86_64-macos.13.0-none", "macosx_13_0_x86_64", "-darwin.so"),
+                ("x86_64-windows-gnu", "win_amd64", "-win_amd64.pyd"),
+            ):
+                with self.subTest(spec=spec):
+                    target = resolve(spec)
+                    self.assertTrue(target.tag.endswith("-" + platform))
+                    self.assertTrue(target.suffix.endswith(suffix))
+                    self.assertIsNotNone(target.distribution)
+
+
+class BackendTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(temp.name)
+        Path("pyproject.toml").write_text(
+            """
+[project]
+name = "demo-module"
+version = "1.2.3"
+license-files = ["LICENSE"]
+[project.scripts]
+demo = "demo.cli:main"
+[build-system]
+requires = []
+build-backend = "zigbuild_python"
+backend-path = ["backend"]
+[tool.zigbuild]
+module-name = "demo._fast"
+python-source = "lib"
+sdist-include = ["notes/*.md"]
+"""
+        )
+        for name in (
+            "LICENSE",
+            "build.zig",
+            "src/core.zig",
+            "backend/zigbuild_python/__init__.py",
+            "notes/doc.md",
+            "lib/demo/__init__.py",
+            "lib/demo/py.typed",
+            "lib/demo/old.so",
+            "lib/demo/old.pyd",
+            "lib/demo/__pycache__/old.pyc",
+        ):
+            file = Path(name)
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(b"")
+        self.ext = "_fast" + sysconfig.get_config_var("EXT_SUFFIX")
+
+    def fake_build(self, command, **kwargs):
+        self.assertTrue(kwargs["check"])
+        self.assertIn(f"-Dpython={sys.executable}", command)
+        prefix = Path(command[command.index("--prefix") + 1])
+        (prefix / self.ext).write_bytes(b"native")
+
+    def test_sdist_and_metadata_without_zig(self):
+        with patch.dict(os.environ, ZIG="does-not-exist"):
+            archive = backend.build_sdist("dist")
+            info = backend.prepare_metadata_for_build_wheel("metadata")
+        self.assertEqual(info, "demo_module-1.2.3.dist-info")
+        with tarfile.open(Path("dist") / archive) as tar:
+            names = {s.partition("/")[2] for s in tar.getnames()}
+            self.assertEqual(
+                names,
+                {
+                    "PKG-INFO",
+                    "pyproject.toml",
+                    "LICENSE",
+                    "build.zig",
+                    "src/core.zig",
+                    "lib/demo/__init__.py",
+                    "lib/demo/py.typed",
+                    "notes/doc.md",
+                    "backend/zigbuild_python/__init__.py",
+                },
+            )
+            self.assertEqual(
+                tar.extractfile("demo_module-1.2.3/PKG-INFO").read(),
+                (Path("metadata") / info / "METADATA").read_bytes(),
+            )
+
+    def test_wheel(self):
+        with (
+            patch("shutil.which", return_value="zig"),
+            patch("subprocess.run", side_effect=self.fake_build) as run,
+        ):
+            info = backend.prepare_metadata_for_build_wheel("metadata")
+            root = Path("metadata") / info
+            (root / "extra").write_bytes(b"preserve me")
+            filename = backend.build_wheel(
+                "dist", {"cpu": ["baseline"], "optimize": "ReleaseSmall"}, root
+            )
+        self.assertIn("-Doptimize=ReleaseSmall", run.call_args.args[0])
+        with ZipFile(Path("dist") / filename) as archive:
+            self.assertEqual(archive.read(f"demo/{self.ext}"), b"native")
+            self.assertEqual(archive.read(f"{info}/extra"), b"preserve me")
+            self.assertEqual(archive.read(f"{info}/licenses/LICENSE"), b"")
+            self.assertIn(b"demo = demo.cli:main", archive.read(f"{info}/entry_points.txt"))
+            self.assertIn(f"Tag: {resolve().tag}", archive.read(f"{info}/WHEEL").decode())
+            self.assertIn(f"demo/{self.ext},sha256=", archive.read(f"{info}/RECORD").decode())
+            self.assertEqual(
+                {n for n in archive.namelist() if not n.startswith(info + "/")},
+                {"demo/__init__.py", "demo/py.typed", f"demo/{self.ext}"},
+            )
+
+    def test_editable(self):
+        with (
+            patch("shutil.which", return_value="zig"),
+            patch("subprocess.run", side_effect=self.fake_build),
+        ):
+            filename = backend.build_editable("dist")
+        self.assertEqual((Path("lib/demo") / self.ext).read_bytes(), b"native")
+        with ZipFile(Path("dist") / filename) as archive:
+            self.assertEqual(
+                archive.read("demo_module.pth").decode().strip(), str(Path("lib").resolve())
+            )
+            self.assertFalse(any(n.startswith("demo/") for n in archive.namelist()))
+
+    def test_invalid_settings(self):
+        with self.assertRaises(ValueError):
+            backend.build_wheel("dist", {"target": ["native", "aarch64-macos"]})
+        with (
+            patch("zigbuild_python.targets._host", return_value="x86_64-linux-gnu"),
+            self.assertRaises(ValueError),
+        ):
+            backend.build_editable("dist", {"target": "aarch64-macos"})
+        with (
+            patch("shutil.which", return_value=None),
+            self.assertRaisesRegex(RuntimeError, "Zig not found"),
+        ):
+            backend.build_wheel("dist")
+        with (
+            patch("shutil.which", return_value="zig"),
+            patch("subprocess.run"),
+            self.assertRaisesRegex(RuntimeError, "did not produce"),
+        ):
+            backend.build_wheel("dist")
