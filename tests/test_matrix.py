@@ -76,7 +76,7 @@ class SelectionTests(unittest.TestCase):
                 find=True,
                 dry_run=True,
             )
-        self.assertEqual(len(jobs), 6)
+        self.assertEqual(len(jobs), 10)
         self.assertEqual([job.target for job in jobs if job.python.threaded], ["native"])
 
     def test_explicit_threaded_cross_build_fails(self):
@@ -93,6 +93,21 @@ class SelectionTests(unittest.TestCase):
                 find=False,
                 dry_run=True,
             )
+
+    def test_windows_arm64_excluded_from_python_310_all(self):
+        python = Interpreter("3.10", Version("3.10.21"), False)
+        with patch("zigforge.matrix.select", return_value=python), redirect_stderr(StringIO()):
+            jobs = plan(self.project, requests=["3.10"], targets=["all"], find=False, dry_run=True)
+            self.assertEqual(len(jobs), 8)
+            self.assertNotIn("aarch64-windows-gnu", [job.target for job in jobs])
+            with self.assertRaisesRegex(ValueError, "3.11"):
+                plan(
+                    self.project,
+                    requests=["3.10"],
+                    targets=["arm64-windows-gnu"],
+                    find=False,
+                    dry_run=True,
+                )
 
     def test_patch_collision(self):
         with (

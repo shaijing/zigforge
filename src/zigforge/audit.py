@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -19,6 +20,8 @@ from packaging.tags import parse_tag
 from packaging.utils import canonicalize_name, parse_wheel_filename
 from packaging.version import Version
 from wheel.wheelfile import WheelError, WheelFile
+
+from .universal import verify_universal
 
 
 @dataclass(frozen=True)
@@ -70,11 +73,40 @@ def _contents(wheel):
     return entries
 
 
+def _check_architecture(wheel, entries, platform):
+    for name, size in entries.items():
+        if platform.endswith("_universal2") and name.endswith((".so", ".dylib")):
+            with wheel.open(name) as stream:
+                verify_universal(stream, size)
+        elif platform == "win_arm64" and name.lower().endswith(".pyd"):
+            with wheel.open(name) as stream:
+                dos = stream.read(64)
+                if len(dos) != 64 or dos[:2] != b"MZ":
+                    raise ValueError(f"Invalid PE file: {name}")
+                stream.seek(struct.unpack_from("<I", dos, 60)[0])
+                if stream.read(6) != b"PE\x00\x00\x64\xaa":
+                    raise ValueError(f"Expected a Windows ARM64 extension: {name}")
+        elif platform.startswith("musllinux_") and name.endswith(".so"):
+            machines = {"x86_64": 62, "aarch64": 183}
+            for arch, machine in machines.items():
+                if platform.endswith("_" + arch):
+                    with wheel.open(name) as stream:
+                        header = stream.read(20)
+                    if (
+                        len(header) != 20
+                        or header[:6] != b"\x7fELF\x02\x01"
+                        or struct.unpack_from("<HH", header, 16) != (3, machine)
+                    ):
+                        raise ValueError(f"Expected a {arch} ELF shared object: {name}")
+
+
 def inspect_wheel(path: Path) -> Report:
     name, version, _, tags = parse_wheel_filename(path.name)
     try:
         with WheelFile(path) as wheel:
             entries = _contents(wheel)
+            for platform in {tag.platform for tag in tags}:
+                _check_architecture(wheel, entries, platform)
             prefix = wheel.dist_info_path + "/"
             metadata = BytesParser().parsebytes(wheel.read(prefix + "METADATA"))
             headers = BytesParser().parsebytes(wheel.read(prefix + "WHEEL"))
@@ -171,7 +203,12 @@ def _rewrite(path, directory, platforms):
         policies = [p for p in platforms if not p.startswith("linux_")]
         if policies:
             policy = min(policies, key=_linux_policy)
-            command.extend(["--plat", policy, "--only-plat", "--no-update-tags"])
+            if policy.startswith("musllinux_"):
+                # Explicit policy choices are limited to the host libc and architecture.
+                # Infer musl from the input and recheck the original policy after repair.
+                command.extend(["--plat", "auto", "--no-update-tags"])
+            else:
+                command.extend(["--plat", policy, "--only-plat", "--no-update-tags"])
     elif sys.platform == "darwin":
         command = ["uvx", "--from", "delocate", "delocate-wheel"]
     else:

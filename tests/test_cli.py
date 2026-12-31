@@ -162,7 +162,7 @@ jobs = 1
                 0,
             )
             self.assertIn("--no-python-downloads", probe.call_args.args[0])
-        self.assertIn("5 wheel(s), up to 2", self.stdout.getvalue())
+        self.assertIn("9 wheel(s), up to 2", self.stdout.getvalue())
         self.assertIn("CPython 3.12", self.stdout.getvalue())
         self.assertFalse(Path("dist").exists())
 

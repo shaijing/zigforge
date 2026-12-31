@@ -193,7 +193,7 @@ class Config:
         if strip is not None and not isinstance(strip, bool):
             raise ValueError("strip must be true or false")
         target = resolve(option("target", "native"))
-        if editable and target.distribution:
+        if editable and target.cross:
             raise ValueError("Editable installs require a native target")
         return Options(
             target=target,

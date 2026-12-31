@@ -1,14 +1,18 @@
 """Invoke Zig without shell expansion."""
 
+import mmap
 import os
 import shutil
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 from .buildscript import write_build
 from .config import Options
 from .project import Project
+from .targets import resolve
+from .universal import combine
 
 
 def find_zig():
@@ -25,10 +29,53 @@ def zig_version(zig, expected=None):
     return version
 
 
+def _normalize_musl(binary: Path, arch: str) -> None:
+    # Zig can record libc.so, whereas the musllinux policy names musl by architecture.
+    # Never modify a file that might be hard-linked to the Zig build cache.
+    with (
+        binary.open("rb") as stream,
+        mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data,
+    ):
+        if data.find(b"libc.so\x00") == -1:
+            return
+    tool = shutil.which("patchelf")
+    command = [tool] if tool else ["uvx", "patchelf"]
+    patched = binary.with_suffix(".patched")
+    subprocess.run(
+        [
+            *command,
+            "--replace-needed",
+            "libc.so",
+            f"libc.musl-{arch}.so.1",
+            "--output",
+            str(patched),
+            str(binary),
+        ],
+        check=True,
+    )
+    os.replace(patched, binary)
+
+
 def compile_extension(project: Project, options: Options, prefix: Path) -> Path:
     zig = find_zig()
     if project.config.zig_version:
         zig_version(zig, project.config.zig_version)
+    if not options.target.slices:
+        return _compile(zig, project, options, prefix)
+
+    # Each slice needs its own headers, build script, install prefix and binary.
+    binaries = []
+    for request in options.target.slices:
+        target = resolve(request)
+        directory = prefix / request
+        directory.mkdir()
+        binaries.append(_compile(zig, project, replace(options, target=target), directory))
+    output = prefix / (project.module.name + options.target.suffix)
+    combine(binaries[0], binaries[1], output)
+    return output
+
+
+def _compile(zig: str, project: Project, options: Options, prefix: Path) -> Path:
     target = options.target
     command = [zig, "build", project.config.build_step]
     if project.build_file is None:
@@ -70,4 +117,6 @@ def compile_extension(project: Project, options: Options, prefix: Path) -> Path:
     binary = prefix / (project.module.name + target.suffix)
     if not binary.is_file():
         raise RuntimeError(f"Zig did not produce the expected extension: {binary}")
+    if target.zig.endswith("-linux-musl"):
+        _normalize_musl(binary, target.zig.split("-")[0])
     return binary

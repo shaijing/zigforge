@@ -48,6 +48,16 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(data["binaries"], ["demo/_native.so"])
         self.assertEqual(data["files"], 4)
 
+    def test_rejects_mislabeled_binaries(self):
+        for platform in ("macosx_12_0_universal2", "musllinux_1_2_aarch64", "musllinux_1_2_x86_64"):
+            with self.subTest(platform=platform), self.assertRaises(ValueError):
+                inspect_wheel(self.create(platform))
+        path = self.create("win_arm64")
+        with WheelFile(path, "w") as wheel:
+            wheel.writestr("demo/_native.pyd", b"invalid")
+        with self.assertRaisesRegex(ValueError, "PE file"):
+            inspect_wheel(path)
+
     def test_metadata_and_tags(self):
         with self.assertRaisesRegex(ValueError, "METADATA"):
             inspect_wheel(self.create(name="other"))

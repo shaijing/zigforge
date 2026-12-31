@@ -23,7 +23,9 @@ class Job:
 
 def plan(project, *, requests, targets, find, dry_run):
     platforms = {}
-    for name in targets or [project.config.base.get("target", "native")]:
+    requested = targets or [project.config.base.get("target", "native")]
+    explicit = {parse_target(name).wheel for name in requested if name != "all"}
+    for name in requested:
         for target in ALL_TARGETS if name == "all" else [name]:
             spec = parse_target(target)
             platforms.setdefault(spec.wheel, (target, spec))
@@ -46,7 +48,15 @@ def plan(project, *, requests, targets, find, dry_run):
     jobs = []
     for python in interpreters.values():
         for target, spec in platforms.values():
-            if python.threaded and spec.distribution:
+            if not spec.supports((python.version.major, python.version.minor)):
+                if find or spec.wheel not in explicit:
+                    print(
+                        f"Skipping CPython {python.label} / {target} (requires 3.11+)",
+                        file=sys.stderr,
+                    )
+                    continue
+                raise ValueError("Windows ARM64 requires CPython 3.11 or later")
+            if python.threaded and spec.cross:
                 if not find:
                     raise ValueError(
                         f"Free-threaded CPython {python.label} cannot cross-compile for {target}"

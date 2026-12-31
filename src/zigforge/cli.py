@@ -68,7 +68,9 @@ def _parser():
     selection.add_argument(
         "--find-interpreters", action="store_true", help="use installed compatible CPython versions"
     )
-    build.add_argument("--target", nargs="+", action="extend", help="Zig targets, native or all")
+    build.add_argument(
+        "--target", nargs="+", action="extend", help="Zig targets, universal2-macos, native or all"
+    )
     build.add_argument("--matrix", action="store_true", help="load [tool.zigforge.matrix]")
     build.add_argument("-j", "--jobs", type=int, help="maximum concurrent wheel builds")
     build.add_argument("--dry-run", action="store_true", help="preview builds without compiling")

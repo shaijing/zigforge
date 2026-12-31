@@ -36,12 +36,15 @@ The example prints `Hello from Zig!`. The last command builds the extension whee
 | `zigforge repair dist/*.whl` | Write verified repaired wheels to `wheelhouse/` |
 | `zigforge build --wheel --sdist` | Build both distributions |
 | `zigforge build --target aarch64-linux-gnu.2.28` | Cross-compile a Linux ARM64 wheel |
+| `zigforge build --target x86_64-linux-musl` | Build for musllinux 1.2 |
+| `zigforge build --target universal2-macos` | Combine Intel and Apple Silicon into one macOS wheel |
+| `zigforge build --target aarch64-windows-gnu` | Build for Windows ARM64 with CPython 3.11+ |
 | `zigforge develop` | Rebuild and install the extension in the project's uv environment |
 | `zigforge clean --dry-run` | Preview project artifacts eligible for cleanup |
 
-Use `uvx --from "$UV_FIND_LINKS"/zigforge-0.5.0-py3-none-any.whl zigforge` in place of `zigforge` to run the local wheel without installing the tool globally.
+Use `uvx --from "$UV_FIND_LINKS"/zigforge-0.6.0-py3-none-any.whl zigforge` in place of `zigforge` to run the local wheel without installing the tool globally.
 
-See [wheel auditing and file selection](docs/wheels.md), the [Zig helper guide](docs/zig.md) for custom builds and the [build guide](docs/build.md) for [build profiles](docs/build.md#build-profiles), [Python and target matrices](docs/build.md#build-matrices) and [cleanup](docs/build.md#diagnostics-and-cleanup).
+See [supported targets](docs/build.md#supported-targets), [wheel auditing and file selection](docs/wheels.md), the [Zig helper guide](docs/zig.md) for custom builds and the [build guide](docs/build.md) for [build profiles](docs/build.md#build-profiles), [Python and target matrices](docs/build.md#build-matrices) and [cleanup](docs/build.md#diagnostics-and-cleanup).
 
 ## Development
 
