@@ -4,7 +4,7 @@ Add the following sections to the consuming project's `pyproject.toml`. Replace 
 
 ```toml
 [build-system]
-requires = ["zigforge==0.3.0"]
+requires = ["zigforge==0.4.0"]
 build-backend = "zigforge"
 
 [tool.zigforge]
@@ -25,10 +25,12 @@ Alternatively, copy `src/zigforge/` to `backend/zigforge/` in the consuming proj
 
 ## Project layout and build step
 
+For a single extension, put the Zig entry point in `src/main.zig` or set `root-source-file` under `[tool.zigforge]`. The backend generates a temporary build script unless it finds a project build script. See the [Zig helper guide](zig.md) for the selection rules and custom builds.
+
 - Declare static project metadata in `pyproject.toml` and place the import package in `src/my_package/` for the example above. The default source directory is `python/` when `python-source` is omitted. Only the top-level package containing the extension goes into the wheel. Keep generated binaries out of the Python sources.
-- Export the matching CPython initializer, for example `PyInit__native`. The Zig build step must install the leaf module name followed by the supplied extension suffix directly under `--prefix`.
-- Accept `-Dpython`, `-Dextension-suffix`, `-Doptimize`, `-Dcpu` and `-Dtarget`. Native builds use the active interpreter's headers. Cross builds also receive `-Dpython-include` and, for Windows, `-Dpython-lib`.
-- The source archive includes `pyproject.toml`, the Python package, `build.zig`, optional `build.zig.zon`, `src/`, the declared readme and licenses, and any vendored backend. Use `sdist-include` for additional project-relative file globs.
+- Export the matching CPython initializer, for example `PyInit__native`. A custom Zig build step must install the leaf module name followed by the supplied extension suffix directly under `--prefix`.
+- Custom scripts must accept `-Dpython`, `-Dextension-suffix`, `-Doptimize`, `-Dcpu` and `-Dtarget`. Native builds use the active interpreter's headers. Cross builds also receive `-Dpython-include` and, for Windows, `-Dpython-lib`.
+- The source archive includes `pyproject.toml`, the Python package, `src/`, the configured entry point or build script, any adjacent `zigforge.zig` and `.zon` manifest, the declared readme and licenses, and any vendored backend. Use `sdist-include` for additional project-relative file globs.
 
 ## Build the extension
 
@@ -63,7 +65,7 @@ Platform tags describe the requested Zig baseline. For projects linking addition
 
 ## Generated projects
 
-`zigforge init my-app` creates `src/my_app/__init__.py`, `src/main.zig`, `build.zig`, `pyproject.toml` and a Git ignore file. Use `--name` to override the distribution name. The destination must be empty or absent.
+`zigforge init my-app` creates `src/my_app/__init__.py`, `src/main.zig`, `pyproject.toml` and a Git ignore file. Pass `--build-zig` to include `build.zig` and `zigforge.zig`. Use `--name` to override the distribution name. The destination must be empty or absent.
 
 The starter function returns a new Python string on every call and shares no mutable state. On free-threaded CPython the template declares that the module can run without the GIL. Review this declaration before adding methods that share state.
 
@@ -75,7 +77,8 @@ The backend reads the release profile for wheels and the develop profile for edi
 [tool.zigforge]
 module-name = "my_app._native"
 python-source = "src"
-build-file = "build.zig"
+# Set build-file only if you supply the script.
+# build-file = "build.zig"
 build-step = "extension"
 zig-version = "0.17.1"
 
@@ -140,7 +143,7 @@ zigforge build --matrix --target native --jobs 1
 - `all` expands to glibc 2.28 on x86-64 and ARM64, macOS 12 on Intel and Apple Silicon, and Windows x64 GNU. Equivalent platform tags are deduplicated.
 - Discovery asks `uv python list` for installed CPython versions, filters by `requires-python` and Python 3.10+, and chooses the newest patch with development headers per ABI. It skips free-threaded cross builds. Requesting one explicitly is an error.
 - Explicit interpreter requests use `uv run` for resolution. uv may download missing interpreters according to its own settings. A dry run disables those downloads and requires the requested interpreters to be installed. Two explicit patch versions that would write the same wheel are rejected.
-- Each matrix job runs `uv build --wheel --python ...` in its own build environment, using the project's declared backend. Make ZigForge 0.3.0 available through the build requirements or set `UV_FIND_LINKS` to the local wheel directory. The CLI's installed version cannot override an older backend pinned in the project.
+- Each matrix job runs `uv build --wheel --python ...` in its own build environment, using the project's declared backend. Make ZigForge 0.4.0 available through the build requirements or set `UV_FIND_LINKS` to the local wheel directory. The CLI's installed version cannot override an older backend pinned in the project.
 - `--jobs` bounds concurrent uv builds. Zig controls compilation within each build. Results are staged separately and copied into the output directory only after every wheel build succeeds. A requested sdist is created once before the wheel builds.
 - Single-interpreter builds without matrix options use the current ZigForge process. The PEP 517 hooks always build one distribution per invocation.
 

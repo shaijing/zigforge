@@ -42,7 +42,8 @@ def doctor() -> int:
         project = Project()
         project.check()
         target = project.options().target
-        return f"{project.stem}  {target.zig}  {target.tag}"
+        script = project.build_file or f"generated from {project.config.root_source}"
+        return f"{project.stem}  {target.zig}  {target.tag}  {script}"
 
     def check_zig():
         zig = find_zig()

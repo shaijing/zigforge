@@ -7,9 +7,10 @@ from pathlib import Path
 from packaging.utils import canonicalize_name
 
 from . import __version__
+from .buildscript import write_build
 
 
-def init(directory: Path, name: str | None = None) -> None:
+def init(directory: Path, name: str | None = None, *, build_zig: bool = False) -> None:
     directory = directory.resolve()
     name = canonicalize_name(name if name is not None else directory.name, validate=True)
     package = name.replace("-", "_")
@@ -36,10 +37,10 @@ python-source = "src"
 cache-keys = [
     {{ file = "pyproject.toml" }},
     {{ file = "build.zig*" }},
+    {{ file = "zigforge.zig" }},
     {{ file = "src/**/*.zig" }},
 ]
 ''',
-        "build.zig": (templates / "build.zig").read_text(encoding="utf-8"),
         "src/main.zig": (templates / "main.zig").read_text(encoding="utf-8"),
         f"src/{package}/__init__.py": 'from ._native import hello\n\n__all__ = ["hello"]\n',
         ".gitignore": ".venv/\n__pycache__/\n*.so\n*.pyd\n.zig-cache/\nzig-out/\ndist/\n",
@@ -49,3 +50,5 @@ cache-keys = [
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("x", encoding="utf-8") as stream:
             stream.write(content)
+    if build_zig:
+        write_build(directory)

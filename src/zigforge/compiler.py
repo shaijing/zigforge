@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .buildscript import write_build
 from .config import Options
 from .project import Project
 
@@ -30,7 +31,21 @@ def compile_extension(project: Project, options: Options, prefix: Path) -> Path:
         zig_version(zig, project.config.zig_version)
     target = options.target
     command = [zig, "build", project.config.build_step]
-    if project.build_file != Path("build.zig"):
+    if project.build_file is None:
+        directory = prefix / "zigforge-build"
+        directory.mkdir()
+        write_build(
+            directory,
+            name=project.module.name,
+            source=project.entry_point().resolve(),
+            step=project.config.build_step,
+        )
+        command.extend(["--build-file", str(directory / "build.zig")])
+        if "ZIG_LOCAL_CACHE_DIR" not in os.environ:
+            command.extend(["--cache-dir", str(project.root / ".zig-cache")])
+    elif not project.build_file.is_file():
+        raise FileNotFoundError(f"Missing build-file: {project.build_file}")
+    elif project.build_file != Path("build.zig"):
         command.extend(["--build-file", str(project.build_file)])
     command.extend(
         [

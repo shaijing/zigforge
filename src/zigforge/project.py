@@ -35,6 +35,8 @@ class Project:
         self.root = Path.cwd().resolve()
         self.config = Config(data)
         self.build_file = self._check_path(self.config.build_file)
+        if "build-file" not in self.config.base and not self.build_file.exists():
+            self.build_file = None
         self.module = self.config.module
         self.source = self.config.source
         self.package = self.source / self.module.parts[0]
@@ -48,13 +50,25 @@ class Project:
             raise ValueError(f"Invalid source file: {path}")
         return path
 
+    def entry_point(self):
+        source = self._check_path(self.config.root_source)
+        if not source.is_file():
+            raise FileNotFoundError(
+                f"Missing Zig source {source}. Set root-source-file or provide build.zig."
+            )
+        return source
+
     def options(self, settings=None, *, editable=False):
-        return self.config.options(settings, editable=editable)
+        options = self.config.options(settings, editable=editable)
+        if self.build_file is None and options.zig_options:
+            raise ValueError("Custom zig-options require a build.zig that declares them")
+        return options
 
     def check(self):
         for path in self.source_files():
             if not path.is_file():
                 raise FileNotFoundError(f"Missing source file: {path}")
+        self.options({"target": "native"}, editable=True)
         # Validate metadata and entry points without invoking Zig.
         list(self.dist_info(self.options().target.tag))
 
@@ -87,12 +101,18 @@ class Project:
             yield "licenses/" + path.as_posix(), path.read_bytes()
 
     def source_files(self, *, exclude=None):
-        paths = {Path("pyproject.toml"), self.build_file, *self.licenses()}
+        paths = {Path("pyproject.toml"), *self.licenses()}
+        if self.build_file is None:
+            paths.add(self.entry_point())
+        else:
+            paths.add(self.build_file)
+            manifest = self.build_file.with_name(self.build_file.name + ".zon")
+            helper = self.build_file.with_name("zigforge.zig")
+            paths.update(path for path in (manifest, helper) if path.is_file())
+            if "root-source-file" in self.config.base:
+                paths.add(self._check_path(self.config.root_source))
         if self.metadata.readme and self.metadata.readme.file:
             paths.add(relative(self.metadata.readme.file))
-        manifest = self.build_file.with_name(self.build_file.name + ".zon")
-        if manifest.is_file():
-            paths.add(manifest)
         paths.update(sources(self.package))
         paths.update(sources(Path("src")))
         for path in self.config.backend_paths:

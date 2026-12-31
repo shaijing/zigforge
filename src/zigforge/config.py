@@ -90,6 +90,7 @@ class Config:
                 "python-source",
                 "sdist-include",
                 "build-file",
+                "root-source-file",
                 "build-step",
                 "zig-version",
                 "zig-options",
@@ -121,6 +122,11 @@ class Config:
                 parse_target(target)
         self.zig_version = base.get("zig-version")
         self.build_file = relative(_string(base.get("build-file", "build.zig"), "build-file"))
+        self.root_source = relative(
+            _string(base.get("root-source-file", "src/main.zig"), "root-source-file")
+        )
+        if self.root_source.suffix != ".zig":
+            raise ValueError("root-source-file must name a Zig source file")
         self.build_step = _string(base.get("build-step", "extension"), "build-step")
         if self.build_step.startswith("-"):
             raise ValueError("build-step must be a Zig step name")

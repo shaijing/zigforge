@@ -1,6 +1,6 @@
 # ZigForge
 
-Build a CPython extension in Zig and distribute it as a Python wheel. ZigForge provides a CLI and a PEP 517 / PEP 660 build backend for projects with one native extension.
+Build a CPython extension from `src/main.zig` and distribute it as a Python wheel. ZigForge generates the build script automatically when the project has no `build.zig`. ZigForge provides a CLI and a PEP 517 / PEP 660 build backend for projects with one native extension.
 
 ## Quick start
 
@@ -23,6 +23,8 @@ The example prints `Hello from Zig!`. The last command builds the extension whee
 | Command | Result |
 | --- | --- |
 | `zigforge init my-app` | Create a project with Python and Zig sources under `src/` |
+| `zigforge init my-app --build-zig` | Start with a customizable build script and local helper |
+| `zigforge generate-build` | Export the script and helper for an existing project |
 | `zigforge build` | Build a wheel for the current CPython |
 | `zigforge check` | Check configuration, metadata and source files without compiling |
 | `zigforge doctor` | Diagnose the project, Zig, uv and CPython headers |
@@ -34,9 +36,9 @@ The example prints `Hello from Zig!`. The last command builds the extension whee
 | `zigforge develop` | Rebuild and install the extension in the project's uv environment |
 | `zigforge clean --dry-run` | Preview project artifacts eligible for cleanup |
 
-Use `uvx --from "$UV_FIND_LINKS"/zigforge-0.3.0-py3-none-any.whl zigforge` in place of `zigforge` to run the local wheel without installing the tool globally.
+Use `uvx --from "$UV_FIND_LINKS"/zigforge-0.4.0-py3-none-any.whl zigforge` in place of `zigforge` to run the local wheel without installing the tool globally.
 
-See the [build guide](docs/build.md) for [build profiles](docs/build.md#build-profiles), [Python and target matrices](docs/build.md#build-matrices) and [cleanup](docs/build.md#diagnostics-and-cleanup).
+See the [Zig helper guide](docs/zig.md) for custom builds and the [build guide](docs/build.md) for [build profiles](docs/build.md#build-profiles), [Python and target matrices](docs/build.md#build-matrices) and [cleanup](docs/build.md#diagnostics-and-cleanup).
 
 ## Development
 
@@ -44,6 +46,7 @@ See the [build guide](docs/build.md) for [build profiles](docs/build.md#build-pr
 uv sync --locked
 uv run ruff check
 uv run ruff format --check
+zig fmt --check build.zig build.zig.zon src/zigforge/zig src/zigforge/templates
 uv run python -I -m unittest discover -s tests
 uv build
 ```

@@ -8,6 +8,7 @@ from pathlib import Path
 from pyproject_metadata import ConfigurationError
 
 from . import __version__, build_sdist, build_wheel
+from .buildscript import write_build
 from .config import BUILD_OPTIONS, OPTIMIZATIONS
 from .maintenance import clean, doctor
 from .matrix import build_matrix, plan
@@ -36,6 +37,14 @@ def _parser():
     new = commands.add_parser("init", help="create a project in an empty directory")
     new.add_argument("directory", nargs="?", type=Path, default=Path("."))
     new.add_argument("--name", help="distribution name (defaults to the directory name)")
+
+    new.add_argument(
+        "--build-zig", action="store_true", help="include a customizable build.zig and helper"
+    )
+    generate = commands.add_parser(
+        "generate-build", help="write build.zig and zigforge.zig without overwriting files"
+    )
+    generate.add_argument("--helper-only", action="store_true", help="only copy zigforge.zig")
 
     build = commands.add_parser("build", help="build wheels and source archives")
     build.add_argument("-o", "--out-dir", type=Path, default=Path("dist"))
@@ -114,10 +123,26 @@ def main(argv=None) -> int:
                 ["uv", "python", args.action, *args.arguments], check=False
             ).returncode
         if args.command == "init":
-            init(args.directory, args.name)
+            init(args.directory, args.name, build_zig=args.build_zig)
             print(f"Created {args.directory.resolve()}")
             return 0
 
+        if args.command == "generate-build":
+            if args.helper_only:
+                write_build(Path.cwd(), helper_only=True)
+                print("Created zigforge.zig")
+            else:
+                project = Project()
+                if project.config.build_file != Path("build.zig"):
+                    raise ValueError("generate-build requires the default build-file")
+                write_build(
+                    project.root,
+                    name=project.module.name,
+                    source=project.entry_point(),
+                    step=project.config.build_step,
+                )
+                print("Created build.zig and zigforge.zig")
+            return 0
         if args.command == "check":
             project = Project()
             project.check()

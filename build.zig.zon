@@ -1,0 +1,11 @@
+.{
+    .name = .zigforge,
+    .version = "0.4.0",
+    .fingerprint = 0x664bd5d42f57c34a,
+    .minimum_zig_version = "0.17.1",
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src/zigforge/zig/zigforge.zig",
+    },
+}

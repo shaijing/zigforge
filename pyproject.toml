@@ -1,6 +1,6 @@
 [project]
 name = "zigforge"
-version = "0.3.0"
+version = "0.4.0"
 description = "PEP 517 build backend for CPython extensions built with Zig"
 requires-python = ">=3.10"
 readme = "README.md"
@@ -23,13 +23,14 @@ requires = ["uv_build>=0.9,<0.15"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
-source-include = ["tests/*.py", "docs/*.md"]
+source-include = ["tests/*.py", "docs/*.md", "build.zig", "build.zig.zon"]
 
 [tool.uv]
 cache-keys = [
     { file = "pyproject.toml" },
     { file = "src/zigforge/*.py" },
     { file = "src/zigforge/templates/*.zig" },
+    { file = "src/zigforge/zig/*.zig" },
 ]
 
 [tool.ruff]

@@ -35,7 +35,6 @@ class CliTests(unittest.TestCase):
                 {member.name.partition("/")[2] for member in archive},
                 {
                     "pyproject.toml",
-                    "build.zig",
                     "src/main.zig",
                     "src/my_app/__init__.py",
                     "PKG-INFO",
@@ -84,9 +83,9 @@ class CliTests(unittest.TestCase):
         self.invoke("init", "--name", "demo")
         with patch("subprocess.run") as run:
             self.assertEqual(self.invoke("check"), 0)
-            Path("build.zig").unlink()
+            Path("src/main.zig").unlink()
             self.assertEqual(self.invoke("check"), 1)
-            self.assertIn("build.zig", self.stderr.getvalue())
+            self.assertIn("main.zig", self.stderr.getvalue())
         run.assert_not_called()
 
     def test_doctor_reports_multiple_errors(self):
@@ -181,3 +180,98 @@ jobs = 1
             with self.subTest(invalid=invalid):
                 path.write_text(start + "\n[tool.zigforge.matrix]\n" + invalid)
                 self.assertEqual(self.invoke("check"), 1)
+
+    def test_init_with_build_zig(self):
+        self.assertEqual(self.invoke("init", "--name", "example", "--build-zig"), 0)
+        self.assertIn('const zigforge = @import("zigforge.zig")', Path("build.zig").read_text())
+        self.assertIn("pub fn addExtension", Path("zigforge.zig").read_text())
+        self.assertEqual(self.invoke("build", "--sdist"), 0)
+        with tarfile.open("dist/example-0.1.0.tar.gz") as archive:
+            for name in ("build.zig", "zigforge.zig"):
+                self.assertEqual(
+                    archive.extractfile(f"example-0.1.0/{name}").read(), Path(name).read_bytes()
+                )
+
+    def test_generate_build_uses_config_and_preserves_files(self):
+        self.invoke("init", "--name", "example")
+        path = Path("pyproject.toml")
+        path.write_text(
+            path.read_text().replace(
+                'example._native"',
+                '''example._fast"
+root-source-file = "native/entry.zig"
+build-step = "compile-ext"''',
+            )
+        )
+        Path("native").mkdir()
+        Path("src/main.zig").rename("native/entry.zig")
+        self.assertEqual(self.invoke("build", "--sdist"), 0)
+        with tarfile.open("dist/example-0.1.0.tar.gz") as archive:
+            self.assertIn("example-0.1.0/native/entry.zig", archive.getnames())
+        self.assertEqual(self.invoke("generate-build"), 0)
+        script = Path("build.zig").read_text()
+        self.assertIn('.name = "_fast"', script)
+        self.assertIn('b.path("native/entry.zig")', script)
+        self.assertIn('.step_name = "compile-ext"', script)
+        self.assertNotIn(str(Path.cwd()), script)
+        Path("build.zig").write_text("user edited")
+        self.assertEqual(self.invoke("generate-build"), 1)
+        self.assertEqual(Path("build.zig").read_text(), "user edited")
+
+    def test_helper_only_preserves_build_script(self):
+        Path("build.zig").write_text("custom")
+        self.assertEqual(self.invoke("generate-build", "--helper-only"), 0)
+        self.assertIn("pub fn installExtension", Path("zigforge.zig").read_text())
+        self.assertEqual(Path("build.zig").read_text(), "custom")
+        self.assertEqual(self.invoke("generate-build", "--helper-only"), 1)
+
+    def test_explicit_missing_script_does_not_fall_back(self):
+        self.invoke("init", "--name", "demo")
+        path = Path("pyproject.toml")
+        path.write_text(
+            path.read_text().replace(
+                "[tool.zigforge]", '[tool.zigforge]\nbuild-file = "missing.zig"'
+            )
+        )
+        self.assertEqual(self.invoke("check"), 1)
+        self.assertIn("missing.zig", self.stderr.getvalue())
+        self.assertEqual(self.invoke("generate-build"), 1)
+        self.assertFalse(Path("build.zig").exists())
+        self.assertFalse(Path("zigforge.zig").exists())
+
+    def test_auto_build_rejects_external_entry(self):
+        self.invoke("init", "--name", "demo")
+        path = Path("pyproject.toml")
+        path.write_text(
+            path.read_text().replace(
+                "[tool.zigforge]", '[tool.zigforge]\nroot-source-file = "../other.zig"'
+            )
+        )
+        self.assertEqual(self.invoke("check"), 1)
+        self.assertIn("project-relative", self.stderr.getvalue())
+
+    def test_automatic_build_uses_temporary_script(self):
+        self.invoke("init", "--name", "demo")
+        scripts = []
+
+        def compile_zig(command, *, check):
+            path = Path(command[command.index("--build-file") + 1])
+            scripts.append(path)
+            self.assertTrue(path.is_absolute())
+            self.assertIn("main.zig", path.read_text())
+            self.assertTrue(path.with_name("zigforge.zig").is_file())
+            suffix = next(
+                arg.split("=", 1)[1] for arg in command if arg.startswith("-Dextension-suffix=")
+            )
+            prefix = Path(command[command.index("--prefix") + 1])
+            (prefix / ("_native" + suffix)).write_bytes(b"extension")
+
+        with (
+            patch("shutil.which", return_value="zig"),
+            patch("subprocess.run", side_effect=compile_zig),
+        ):
+            self.assertEqual(self.invoke("build"), 0)
+        self.assertEqual(len(scripts), 1)
+        self.assertFalse(scripts[0].exists())
+        self.assertFalse(Path("build.zig").exists())
+        self.assertFalse(Path("zigforge.zig").exists())
