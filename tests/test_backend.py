@@ -116,6 +116,26 @@ sdist-include = ["notes/*.md"]
                 (Path("metadata") / info / "METADATA").read_bytes(),
             )
 
+    def test_sdist_accepts_an_alias_for_the_working_directory(self):
+        # Simulate a noncanonical Windows temp path without requiring an 8.3
+        # name or permission to create a junction on the test machine.
+        alias = Path.cwd() / "src" / ".."
+        with patch.object(Path, "cwd", return_value=alias):
+            archive = backend.build_sdist("dist")
+        with tarfile.open(Path("dist") / archive) as tar:
+            self.assertIn("demo_module-1.2.3/backend/zigbuild_python/__init__.py", tar.getnames())
+
+    def test_sdist_rejects_files_outside_the_project(self):
+        with TemporaryDirectory() as outside:
+            Path(outside, "external.zig").write_text("external")
+            Path("src").rename("original-src")
+            try:
+                Path("src").symlink_to(outside, target_is_directory=True)
+            except OSError as exc:
+                self.skipTest(f"Directory symlinks unavailable: {exc}")
+            with self.assertRaisesRegex(ValueError, "Invalid source file"):
+                backend.build_sdist("dist")
+
     def test_wheel(self):
         with (
             patch("shutil.which", return_value="zig"),

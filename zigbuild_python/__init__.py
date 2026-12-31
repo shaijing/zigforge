@@ -112,8 +112,11 @@ class _Project:
             for file in Path().glob(str(_relative(pattern))):
                 if file.is_file():
                     paths.add(file)
+        # Windows may report the working directory using a short name or a
+        # junction. Compare canonical paths on both sides of the boundary.
+        root = Path.cwd().resolve()
         for path in sorted(paths):
-            if path.is_symlink() or not path.resolve().is_relative_to(Path.cwd()):
+            if path.is_symlink() or not path.resolve().is_relative_to(root):
                 raise ValueError(f"Invalid source file: {path}")
             yield path
 
